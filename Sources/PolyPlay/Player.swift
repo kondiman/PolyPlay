@@ -2,6 +2,8 @@ import Foundation
 import AVFoundation
 import Accelerate
 import AppKit
+import MediaToolbox
+import CoreMedia
 
 enum Source { case library, stream }
 enum PlayState { case stopped, playing, paused }
@@ -38,23 +40,38 @@ final class SpectrumAnalyzer: @unchecked Sendable {
         edgesForRate = rate
     }
 
+    /// fra lydmotoren (lokale filer)
     func process(_ buffer: AVAudioPCMBuffer) -> [Float]? {
         guard let ch = buffer.floatChannelData else { return nil }
         let frames = Int(buffer.frameLength)
         guard frames > 0 else { return nil }
-        let rate = buffer.format.sampleRate
-        if rate != edgesForRate { makeEdges(rate) }
-
         let channels = max(1, Int(buffer.format.channelCount))
+        let stride = buffer.stride
         let count = min(frames, n)
-        var samples = [Float](repeating: 0, count: n)
-        for c in 0..<channels {
-            let p = ch[c]
-            for i in 0..<count { samples[i] += p[i] }
+        let start = frames - count          // brug de nyeste samples
+        var mono = [Float](repeating: 0, count: n)
+        if stride > 1 {
+            let p = ch[0]
+            for i in 0..<count {
+                var sum: Float = 0
+                for c in 0..<channels { sum += p[(start + i) * stride + c] }
+                mono[i] = sum / Float(channels)
+            }
+        } else {
+            for c in 0..<channels {
+                let p = ch[c]
+                for i in 0..<count { mono[i] += p[start + i] / Float(channels) }
+            }
         }
-        let scale = 1 / Float(channels)
+        return analyze(mono: mono, rate: buffer.format.sampleRate)
+    }
+
+    /// kernen: n mono-samples ind, bånd 0...1 ud
+    func analyze(mono samples: [Float], rate: Double) -> [Float]? {
+        guard rate > 0, samples.count >= n else { return nil }
+        if rate != edgesForRate { makeEdges(rate) }
         var windowed = [Float](repeating: 0, count: n)
-        for i in 0..<n { windowed[i] = samples[i] * scale * window[i] }
+        for i in 0..<n { windowed[i] = samples[i] * window[i] }
 
         var real = [Float](repeating: 0, count: n / 2)
         var imag = [Float](repeating: 0, count: n / 2)
@@ -87,6 +104,99 @@ final class SpectrumAnalyzer: @unchecked Sendable {
         }
         return out
     }
+}
+
+// MARK: - lyd-tap på AVPlayer (streams og filer der spilles via AVPlayer)
+
+final class AVTapContext: @unchecked Sendable {
+    let analyzer = SpectrumAnalyzer()
+    let sink: @Sendable ([Float]) -> Void
+    var sampleRate: Double = 44100
+    var channels = 2
+    var interleaved = false
+    var isFloat = true
+    init(sink: @escaping @Sendable ([Float]) -> Void) { self.sink = sink }
+
+    static func context(_ tap: MTAudioProcessingTap) -> AVTapContext {
+        Unmanaged<AVTapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    }
+}
+
+private let tapInit: MTAudioProcessingTapInitCallback = { _, clientInfo, storageOut in
+    storageOut.pointee = clientInfo
+}
+
+private let tapFinalize: MTAudioProcessingTapFinalizeCallback = { tap in
+    Unmanaged<AVTapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
+}
+
+private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, _, format in
+    let ctx = AVTapContext.context(tap)
+    let asbd = format.pointee
+    ctx.sampleRate = asbd.mSampleRate
+    ctx.channels = max(1, Int(asbd.mChannelsPerFrame))
+    ctx.interleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0
+    ctx.isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0 && asbd.mBitsPerChannel == 32
+}
+
+private let tapUnprepare: MTAudioProcessingTapUnprepareCallback = { _ in }
+
+private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, numberFrames, _, bufferList, numberFramesOut, flagsOut in
+    let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferList, flagsOut, nil, numberFramesOut)
+    guard status == noErr else { return }
+    let ctx = AVTapContext.context(tap)
+    guard ctx.isFloat else { return }
+    let frames = Int(numberFramesOut.pointee)
+    let n = 1024
+    guard frames > 0 else { return }
+    let abl = UnsafeMutableAudioBufferListPointer(bufferList)
+    var ptrs: [UnsafeMutablePointer<Float>] = []
+    for b in abl {
+        if let d = b.mData { ptrs.append(d.assumingMemoryBound(to: Float.self)) }
+    }
+    guard !ptrs.isEmpty else { return }
+    let count = min(frames, n)
+    let start = frames - count
+    var mono = [Float](repeating: 0, count: n)
+    if ctx.interleaved {
+        let ch = ctx.channels
+        let p = ptrs[0]
+        for i in 0..<count {
+            var sum: Float = 0
+            for c in 0..<ch { sum += p[(start + i) * ch + c] }
+            mono[i] = sum / Float(ch)
+        }
+    } else {
+        let k = Float(ptrs.count)
+        for p in ptrs {
+            for i in 0..<count { mono[i] += p[start + i] / k }
+        }
+    }
+    if let bands = ctx.analyzer.analyze(mono: mono, rate: ctx.sampleRate) {
+        ctx.sink(bands)
+    }
+}
+
+/// Lav et AVAudioMix med et tap, der sender spektrum-bånd til `sink`.
+func makeSpectrumMix(for track: AVAssetTrack, sink: @escaping @Sendable ([Float]) -> Void) -> AVAudioMix? {
+    let ctx = AVTapContext(sink: sink)
+    var callbacks = MTAudioProcessingTapCallbacks(
+        version: Int32(kMTAudioProcessingTapCallbacksVersion_0),
+        clientInfo: Unmanaged.passRetained(ctx).toOpaque(),
+        init: tapInit,
+        finalize: tapFinalize,
+        prepare: tapPrepare,
+        unprepare: tapUnprepare,
+        process: tapProcess)
+    var tap: MTAudioProcessingTap?
+    let err = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
+                                         kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
+    guard err == noErr, let tap else { return nil }
+    let params = AVMutableAudioMixInputParameters(track: track)
+    params.audioTapProcessor = tap
+    let mix = AVMutableAudioMix()
+    mix.inputParameters = [params]
+    return mix
 }
 
 // MARK: - hurtige værdier (tid + spektrum) i eget objekt, så kun displayet tegnes om
@@ -148,6 +258,9 @@ final class Player: NSObject, ObservableObject {
 
     // AVPlayer til streams (og som reserve til filer motoren ikke kan læse)
     private var avPlayer: AVPlayer?
+    private var avItem: AVPlayerItem?
+    private var avTapAttached = false
+    private var spectrumTarget = [Float](repeating: 0, count: SpectrumAnalyzer.bands)
     private var avLive = false
     private var avStart = Date()
     private var avStatusObs: NSKeyValueObservation?
@@ -170,7 +283,7 @@ final class Player: NSObject, ObservableObject {
             Task { @MainActor [weak self] in self?.engineReset() }
         }
 
-        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { @Sendable [weak self] _ in
+        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { @Sendable [weak self] _ in
             Task { @MainActor [weak self] in self?.tick() }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -407,6 +520,8 @@ final class Player: NSObject, ObservableObject {
         let p = AVPlayer(playerItem: item)
         p.volume = gain
         avPlayer = p
+        avItem = item
+        avTapAttached = false
         avLive = live
         avStart = Date()
 
@@ -426,6 +541,9 @@ final class Player: NSObject, ObservableObject {
     private func stopAV() {
         avPlayer?.pause()
         avPlayer = nil
+        avItem?.audioMix = nil
+        avItem = nil
+        avTapAttached = false
         avStatusObs = nil
         if let o = avEndObserver { NotificationCenter.default.removeObserver(o) }
         avEndObserver = nil
@@ -438,11 +556,34 @@ final class Player: NSObject, ObservableObject {
             state = .stopped
             formatInfo = isLive ? "stream · fejl" : formatInfo
         } else if ready {
+            attachAVTap()
             if isLive {
                 formatInfo = "stream · live"
             } else if d.isFinite, d > 0 {
                 duration = d
             }
+        }
+    }
+
+    /// VU til AVPlayer: find lydsporet og sæt tap på (virker ikke på hls/m3u8-streams)
+    private func attachAVTap(attempt: Int = 0) {
+        guard let item = avItem, !avTapAttached else { return }
+        let fromItem = item.tracks.compactMap { $0.assetTrack }.first { $0.mediaType == .audio }
+        let track = fromItem ?? item.asset.tracks(withMediaType: .audio).first
+        guard let track else {
+            if attempt < 5 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                    self?.attachAVTap(attempt: attempt + 1)
+                }
+            }
+            return
+        }
+        let mix = makeSpectrumMix(for: track) { @Sendable [weak self] bands in
+            Task { @MainActor [weak self] in self?.feedSpectrum(bands) }
+        }
+        if let mix {
+            item.audioMix = mix
+            avTapAttached = true
         }
     }
 
@@ -472,16 +613,13 @@ final class Player: NSObject, ObservableObject {
     }
 
     private func tick() {
+        smoothSpectrum()
         if let p = avPlayer {
             if avLive {
                 if state == .playing { position = Date().timeIntervalSince(avStart) }
             } else {
                 let t = p.currentTime().seconds
                 if t.isFinite { position = t }
-            }
-            // ingen lyddata fra AVPlayer: lad søjlerne falde
-            if spectrum.contains(where: { $0 > 0.001 }) {
-                spectrum = spectrum.map { $0 * 0.8 }
             }
         } else if let f = file, state == .playing,
                   let nt = node.lastRenderTime, let pt = node.playerTime(forNodeTime: nt) {
@@ -490,14 +628,28 @@ final class Player: NSObject, ObservableObject {
         }
     }
 
+    /// nye målinger: hæv målet (toppen holdes til næste billede)
     private func feedSpectrum(_ bands: [Float]) {
-        guard avPlayer == nil else { return }
-        var s = spectrum
-        for i in 0..<min(s.count, bands.count) {
-            let target = state == .playing ? bands[i] : 0
-            s[i] = max(target, s[i] * 0.82)
+        for i in 0..<min(spectrumTarget.count, bands.count) {
+            spectrumTarget[i] = max(spectrumTarget[i], bands[i])
         }
-        spectrum = s
+    }
+
+    /// 60 gange i sekundet: søjlerne glider mod målet – hurtigt op, roligt ned
+    private func smoothSpectrum() {
+        let playing = state == .playing
+        var s = spectrum
+        var changed = false
+        for i in 0..<s.count {
+            let target: Float = playing ? spectrumTarget[i] : 0
+            let diff = target - s[i]
+            let k: Float = diff > 0 ? 0.42 : 0.10
+            let v = s[i] + diff * k
+            if abs(v - s[i]) > 0.0005 { changed = true }
+            s[i] = v
+            spectrumTarget[i] *= 0.90
+        }
+        if changed { spectrum = s }
     }
 
     private func loadArtwork(_ t: Track) {

@@ -10,7 +10,8 @@ final class Browser: ObservableObject {
     @Published var artistID: String?
     @Published var albumID: String?
     @Published var trackID: URL?
-    @Published var column: Column = .artists
+    /// at klikke/bruge listerne tager fokus væk fra streamlink-feltet
+    @Published var column: Column = .artists { didSet { Browser.releaseTextFocus() } }
 
     /// sættes når tastaturet flytter markeringen, så kolonnen scroller med
     @Published var scrollArtist: String?
@@ -23,6 +24,7 @@ final class Browser: ObservableObject {
     private var typed = ""
     private var lastKey = Date.distantPast
     private var monitor: Any?
+    private var windowObserver: NSObjectProtocol?
 
     var artists: [Artist] { library?.artists ?? [] }
     var artist: Artist? { artists.first { $0.id == artistID } }
@@ -62,7 +64,26 @@ final class Browser: ObservableObject {
 
     // MARK: tastatur
 
+    /// Tag fokus fra et tekstfelt (macOS giver automatisk det første tekstfelt fokus,
+    /// og så ville alle taster ende dér i stedet for i listerne).
+    static func releaseTextFocus() {
+        for w in NSApp.windows where w.firstResponder is NSText {
+            w.makeFirstResponder(nil)
+        }
+    }
+
     func installKeyMonitor() {
+        // når vinduet åbner / kommer frem igen: fokus på listerne, ikke på feltet
+        Browser.releaseTextFocus()
+        for delay in [0.1, 0.4, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { Browser.releaseTextFocus() }
+        }
+        if windowObserver == nil {
+            windowObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
+                                                                    object: nil, queue: .main) { _ in
+                DispatchQueue.main.async { Browser.releaseTextFocus() }
+            }
+        }
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
@@ -73,7 +94,11 @@ final class Browser: ObservableObject {
 
     private func handle(_ e: NSEvent) -> Bool {
         // skriver man i et tekstfelt (fx streamlink), skal tasterne derhen
-        if let r = NSApp.keyWindow?.firstResponder, r is NSText { return false }
+        if let w = NSApp.keyWindow, w.firstResponder is NSText {
+            // esc i feltet: tilbage til listerne
+            if e.keyCode == 53 { w.makeFirstResponder(nil); return true }
+            return false
+        }
         if e.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return false }
 
         switch e.keyCode {

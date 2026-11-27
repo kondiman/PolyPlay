@@ -18,16 +18,20 @@ struct ContentView: View {
                 DisplayView(meter: player.meter)
             }
             .padding(.top, 22)
-            controls
-                .padding(.top, 20)
-            HLine().padding(.top, 14)
+            // venstre: tangenter + bibliotek · højre: favoritstreams hele vejen ned
             HStack(alignment: .top, spacing: 0) {
-                LibraryPane(browser: browser)
-                    .frame(width: 626)
+                VStack(alignment: .leading, spacing: 0) {
+                    controls
+                    HLine().padding(.top, 14)
+                    LibraryPane(browser: browser)
+                        .padding(.top, 20)
+                }
+                .frame(width: 626)
+                .frame(maxHeight: .infinity, alignment: .top)
                 VLine().padding(.leading, 24).padding(.trailing, 22)
                 StreamsPane()
             }
-            .padding(.top, 20)
+            .padding(.top, 22)
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .padding(.horizontal, 28)
@@ -61,9 +65,15 @@ struct ContentView: View {
                 Text("poly play").font(Theme.font(28, .medium)).fixedSize()
                 Text("music player").font(Theme.font(12)).foregroundColor(Theme.secondary).fixedSize()
             }
-            .frame(width: 274, alignment: .leading)
+            .frame(width: 240, alignment: .leading)
             Vents()
-            Spacer()
+            Spacer(minLength: 16)
+            HStack(spacing: 4) {
+                Knob(value: $player.volume, radius: 20, label: "volume", bigScale: false)
+                    .frame(width: 92, height: 56)
+                Text("volume").font(Theme.font(11)).foregroundColor(Theme.text).fixedSize()
+            }
+            Spacer(minLength: 16)
             Lamp(on: player.state == .playing)
             Text("on").font(Theme.font(11, .medium)).padding(.leading, 10).fixedSize()
         }
@@ -72,7 +82,7 @@ struct ContentView: View {
     // MARK: tangenter, vælgere og drejeknapper
 
     private var controls: some View {
-        HStack(alignment: .top, spacing: 18) {
+        HStack(alignment: .top, spacing: 16) {
             BraunKey(symbol: "backward.end.fill", label: "forrige") { player.previous() }
             BraunKey(symbol: "play.fill", label: "afspil", on: player.state == .playing) { playOrStart() }
             BraunKey(symbol: "pause.fill", label: "pause", on: player.state == .paused) {
@@ -86,22 +96,6 @@ struct ContentView: View {
             BraunKey(symbol: "shuffle", label: "bland", on: player.shuffle) { player.shuffle.toggle() }
             BraunKey(symbol: "repeat", label: "gentag", on: player.repeatAll) { player.repeatAll.toggle() }
 
-            Spacer(minLength: 0)
-
-            HStack(alignment: .top, spacing: 30) {
-                knobColumn(Knob(value: $player.volume, radius: 25, label: "volume", bigScale: false), "volume")
-                knobColumn(Knob(value: $player.balance, radius: 18, label: "balance", bigScale: false, detent: 0.5), "balance")
-            }
-            .padding(.top, -19)
-        }
-    }
-
-    /// drejeknap med label på samme linje som tangenternes labels
-    private func knobColumn(_ knob: Knob, _ label: String) -> some View {
-        VStack(spacing: 0) {
-            knob.frame(width: 102, height: 80)
-            Text(label).font(Theme.font(11)).foregroundColor(Theme.text).fixedSize()
-                .padding(.top, -2)
         }
     }
 
@@ -130,7 +124,7 @@ struct DisplayView: View {
                 HStack(alignment: .top, spacing: 18) {
                     counter.frame(width: 150, alignment: .leading)
                     info.frame(maxWidth: .infinity, alignment: .leading)
-                    vu.frame(width: 200)
+                    vu.frame(width: 238)
                 }
                 .frame(height: 104, alignment: .top)
                 ProgressBar(meter: meter)
@@ -217,7 +211,7 @@ struct DisplayView: View {
     private var vu: some View {
         VStack(alignment: .leading, spacing: 6) {
             SpectrumView(values: meter.spectrum)
-                .frame(width: 200, height: 72)
+                .frame(width: 238, height: 72)
             Text(formatLine)
                 .font(Theme.font(10)).foregroundColor(Theme.lcdDim)
                 .lineLimit(1)
@@ -609,6 +603,7 @@ struct StreamsPane: View {
         if streams.add(newLink) {
             newLink = ""
             invalid = false
+            Browser.releaseTextFocus()
         } else {
             newLink = ""
             invalid = true

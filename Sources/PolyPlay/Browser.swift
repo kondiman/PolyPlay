@@ -1,0 +1,156 @@
+import SwiftUI
+import AppKit
+
+/// Holder styr på valgt kunstner/album/nummer, hvilken kolonne der er aktiv,
+/// og "hop" via tastaturet (skriv de første bogstaver).
+@MainActor
+final class Browser: ObservableObject {
+    enum Column: Int { case artists, albums, tracks }
+
+    @Published var artistID: String?
+    @Published var albumID: String?
+    @Published var trackID: URL?
+    @Published var column: Column = .artists
+
+    /// sættes når tastaturet flytter markeringen, så kolonnen scroller med
+    @Published var scrollArtist: String?
+    @Published var scrollAlbum: String?
+    @Published var scrollTrack: URL?
+
+    weak var library: Library?
+    weak var player: Player?
+
+    private var typed = ""
+    private var lastKey = Date.distantPast
+    private var monitor: Any?
+
+    var artists: [Artist] { library?.artists ?? [] }
+    var artist: Artist? { artists.first { $0.id == artistID } }
+    var albums: [Album] { artist?.albums ?? [] }
+    var album: Album? { albums.first { $0.id == albumID } }
+    var tracks: [Track] { album?.tracks ?? [] }
+
+    func ensureSelection() {
+        if artist == nil { selectArtist(artists.first?.id) }
+        if album == nil { selectAlbum(albums.first?.id) }
+    }
+
+    func selectArtist(_ id: String?) {
+        guard artistID != id || album == nil else { return }
+        artistID = id
+        albumID = albums.first?.id
+        trackID = nil
+    }
+
+    func selectAlbum(_ id: String?) {
+        guard albumID != id else { return }
+        albumID = id
+        trackID = nil
+    }
+
+    /// vis det der spiller (bruges når et nummer starter)
+    func reveal(_ t: Track) {
+        guard let lib = library else { return }
+        for a in lib.artists {
+            if let al = a.albums.first(where: { $0.tracks.contains(t) }) {
+                artistID = a.id; albumID = al.id; trackID = t.id
+                scrollArtist = a.id; scrollAlbum = al.id; scrollTrack = t.id
+                return
+            }
+        }
+    }
+
+    // MARK: tastatur
+
+    func installKeyMonitor() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let consumed = MainActor.assumeIsolated { self.handle(event) }
+            return consumed ? nil : event
+        }
+    }
+
+    private func handle(_ e: NSEvent) -> Bool {
+        // skriver man i et tekstfelt (fx streamlink), skal tasterne derhen
+        if let r = NSApp.keyWindow?.firstResponder, r is NSText { return false }
+        if e.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return false }
+
+        switch e.keyCode {
+        case 125: move(1); return true            // pil ned
+        case 126: move(-1); return true           // pil op
+        case 123: column = Column(rawValue: max(0, column.rawValue - 1)) ?? .artists; return true
+        case 124: column = Column(rawValue: min(2, column.rawValue + 1)) ?? .tracks; return true
+        case 36, 76: activate(); return true      // return / enter
+        case 49: player?.togglePlayPause(); return true   // mellemrum
+        default: break
+        }
+
+        guard let chars = e.charactersIgnoringModifiers?.lowercased(), !chars.isEmpty,
+              chars.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == " " })
+        else { return false }
+
+        let now = Date()
+        if now.timeIntervalSince(lastKey) > 1.0 { typed = "" }
+        lastKey = now
+        typed += chars
+        jump(typed)
+        return true
+    }
+
+    private func names(_ c: Column) -> [(String, AnyHashable)] {
+        switch c {
+        case .artists: return artists.map { ($0.name.lowercased(), AnyHashable($0.id)) }
+        case .albums: return albums.map { ($0.name.lowercased(), AnyHashable($0.id)) }
+        case .tracks: return tracks.map { ($0.title.lowercased(), AnyHashable($0.id)) }
+        }
+    }
+
+    private func strip(_ s: String) -> String {
+        s.hasPrefix("the ") ? String(s.dropFirst(4)) : s
+    }
+
+    private func jump(_ prefix: String) {
+        let list = names(column)
+        let hit = list.first { $0.0.hasPrefix(prefix) } ?? list.first { strip($0.0).hasPrefix(prefix) }
+        guard let id = hit?.1 else { return }
+        setSelection(id)
+    }
+
+    private func move(_ d: Int) {
+        let list = names(column)
+        guard !list.isEmpty else { return }
+        let cur: AnyHashable? = {
+            switch column {
+            case .artists: return artistID.map(AnyHashable.init)
+            case .albums: return albumID.map(AnyHashable.init)
+            case .tracks: return trackID.map(AnyHashable.init)
+            }
+        }()
+        let i = list.firstIndex { $0.1 == cur } ?? (d > 0 ? -1 : list.count)
+        let j = max(0, min(list.count - 1, i + d))
+        setSelection(list[j].1)
+    }
+
+    private func setSelection(_ id: AnyHashable) {
+        switch column {
+        case .artists:
+            if let s = id.base as? String { selectArtist(s); scrollArtist = s; scrollAlbum = albumID }
+        case .albums:
+            if let s = id.base as? String { selectAlbum(s); scrollAlbum = s }
+        case .tracks:
+            if let u = id.base as? URL { trackID = u; scrollTrack = u }
+        }
+    }
+
+    private func activate() {
+        switch column {
+        case .artists: column = .albums
+        case .albums: if let a = album { player?.playAlbum(a) }
+        case .tracks:
+            if let t = tracks.first(where: { $0.id == trackID }) ?? tracks.first {
+                player?.play(t, queue: tracks)
+            }
+        }
+    }
+}

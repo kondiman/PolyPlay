@@ -1,0 +1,48 @@
+# poly play – music player
+
+En lille, enkel musikafspiller til macOS. Peg den på din musikmappe, browse kunstner → album → numre og spil. Ingen historik, ingen playlister, intet bibliotek at vedligeholde. Plus en favoritliste med internetradio.
+
+- Formater: mp3, mp4, m4a, wav (og aiff/aac)
+- Kræver macOS 13 Ventura eller nyere, Apple silicon eller Intel
+
+## Byg via GitHub
+
+1. Opret et nyt repo og læg hele denne mappe i det (husk den skjulte mappe `.github`).
+2. Push til `main`. Fanen **Actions** bygger automatisk appen (ca. 3–5 min).
+3. Åbn den færdige kørsel og hent **PolyPlay** under *Artifacts*. Det er en zip med `Poly Play.app`.
+4. Vil du have en rigtig download-side: lav et tag, fx `git tag v1.0 && git push --tags`, så bliver zip'en lagt på en GitHub Release.
+
+## Første gang du åbner den
+
+Appen er ikke signeret med et Apple-udviklercertifikat, så macOS siger måske, at den "ikke kan åbnes":
+
+- Træk `Poly Play.app` over i **Programmer**.
+- Højreklik → **Åbn** → **Åbn**. Kun første gang.
+- Hvis macOS stadig siger nej: *Systemindstillinger → Anonymitet og sikkerhed → Åbn alligevel*.
+  Eller i Terminal: `xattr -dr com.apple.quarantine "/Applications/Poly Play.app"`
+
+## Brug
+
+| | |
+|---|---|
+| **vælg mappe** | peg på din musikmappe (huskes) |
+| klik | markér kunstner / album / nummer |
+| dobbeltklik | spil album eller nummer |
+| skriv bogstaver | hop i den aktive kolonne (fx "po" → portishead) |
+| ↑ ↓ | flyt markering · ← → skift kolonne |
+| return | spil det markerede · mellemrum = afspil/pause |
+| **volume** / **balance** | træk op/ned (eller til siden). Dobbeltklik på balance = midten |
+| **bland** / **gentag** | tilfældig rækkefølge / start forfra |
+| favoritstreams | klik for at spille. Indsæt et link (`https://…`, også `.pls`/`.m3u`) og tryk **+ tilføj**. Skriv evt. et navn foran linket: `dr p6 https://…`. Højreklik for at omdøbe eller slette |
+
+Album = én mappe. Kunstner, album og titel læses fra filernes tags; mangler de, bruges mappenavnene (`kunstner/album/01 titel.mp3`).
+Cover hentes fra filens tags eller fra et billede i albummappen (`cover.jpg`, `folder.jpg` …).
+
+## Byg lokalt (valgfrit)
+
+Med Xcode eller Command Line Tools installeret:
+
+```bash
+bash scripts/bundle.sh
+open "build/Poly Play.app"
+```

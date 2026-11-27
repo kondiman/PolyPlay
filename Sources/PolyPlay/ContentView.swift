@@ -34,6 +34,7 @@ struct ContentView: View {
             browser.player = player
             browser.ensureSelection()
             browser.installKeyMonitor()
+            DispatchQueue.main.async { AppDelegate.lockWindows() }
         }
         .onChange(of: library.isScanning) { scanning in
             if !scanning { browser.ensureSelection() }
@@ -499,8 +500,6 @@ struct StreamsPane: View {
 
     @State private var newLink = ""
     @State private var invalid = false
-    @State private var renaming: StreamItem?
-    @State private var newName = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -530,7 +529,7 @@ struct StreamsPane: View {
                             if on { player.stop() } else { player.playStream(s) }
                         }
                         .contextMenu {
-                            Button("omdøb") { newName = s.name; renaming = s }
+                            Button("omdøb") { rename(s) }
                             Button("kopiér link") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(s.url, forType: .string)
@@ -559,10 +558,19 @@ struct StreamsPane: View {
             .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.line, lineWidth: 1))
             .padding(.top, 8)
         }
-        .alert("omdøb stream", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("navn", text: $newName)
-            Button("gem") { if let r = renaming { streams.rename(r, to: newName) }; renaming = nil }
-            Button("annullér", role: .cancel) { renaming = nil }
+    }
+
+    private func rename(_ item: StreamItem) {
+        let alert = NSAlert()
+        alert.messageText = "omdøb stream"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = item.name
+        alert.accessoryView = field
+        alert.addButton(withTitle: "gem")
+        alert.addButton(withTitle: "annullér")
+        alert.window.initialFirstResponder = field
+        if alert.runModal() == .alertFirstButtonReturn {
+            streams.rename(item, to: field.stringValue)
         }
     }
 

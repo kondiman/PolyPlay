@@ -6,6 +6,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { AppDelegate.lockWindows() }
+    }
+
+    /// fast vinduesstørrelse (virker også på macOS 12)
+    static func lockWindows() {
+        for w in NSApp.windows where w.isVisible {
+            w.styleMask.remove(.resizable)
+            w.setContentSize(NSSize(width: 1000, height: 700))
+            w.collectionBehavior.insert(.fullScreenNone)
+        }
     }
 }
 
@@ -26,7 +36,6 @@ struct PolyPlayApp: App {
                 .preferredColorScheme(.light)
         }
         .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
         }

@@ -141,11 +141,11 @@ final class Library: ObservableObject {
                 guard let key = item.commonKey else { continue }
                 switch key {
                 case .commonKeyTitle:
-                    if let s = try? await item.load(.stringValue), !s.isEmpty { title = s }
+                    if let s = item.stringValue, !s.isEmpty { title = s }
                 case .commonKeyArtist:
-                    if let s = try? await item.load(.stringValue), !s.isEmpty { artist = s }
+                    if let s = item.stringValue, !s.isEmpty { artist = s }
                 case .commonKeyAlbumName:
-                    if let s = try? await item.load(.stringValue), !s.isEmpty { album = s }
+                    if let s = item.stringValue, !s.isEmpty { album = s }
                 default: break
                 }
             }
@@ -159,10 +159,10 @@ final class Library: ObservableObject {
         for item in all {
             guard let id = item.identifier else { continue }
             if id == .id3MetadataTrackNumber {
-                if let s = try? await item.load(.stringValue),
+                if let s = item.stringValue,
                    let n = Int(s.split(separator: "/").first?.trimmingCharacters(in: .whitespaces) ?? "") { return n }
             } else if id == .iTunesMetadataTrackNumber {
-                if let d = try? await item.load(.dataValue), d.count >= 4 {
+                if let d = item.dataValue, d.count >= 4 {
                     let b = [UInt8](d)
                     let n = Int(b[2]) << 8 | Int(b[3])
                     if n > 0 { return n }
@@ -218,7 +218,7 @@ final class Library: ObservableObject {
         let asset = AVURLAsset(url: track.url)
         if let common = try? await asset.load(.commonMetadata) {
             for item in common where item.commonKey == .commonKeyArtwork {
-                if let d = try? await item.load(.dataValue), let img = NSImage(data: d) { return img }
+                if let d = item.dataValue, let img = NSImage(data: d) { return img }
             }
         }
         // 2) billedfil i mappen

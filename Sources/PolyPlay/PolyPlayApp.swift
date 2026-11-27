@@ -2,18 +2,31 @@ import SwiftUI
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// ⌘W skjuler bare vinduet – appen (og musikken) kører videre i dock'en
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.async { AppDelegate.lockWindows() }
     }
 
+    /// klik på ikonet i dock'en: vis vinduet igen
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            for w in sender.windows where w.canBecomeMain {
+                w.makeKeyAndOrderFront(nil)
+                return false
+            }
+        }
+        return true   // intet vindue tilbage: SwiftUI åbner et nyt
+    }
+
     /// fast vinduesstørrelse (virker også på macOS 12)
     static func lockWindows() {
-        for w in NSApp.windows where w.isVisible {
+        for w in NSApp.windows where w.isVisible && w.canBecomeMain {
             w.styleMask.remove(.resizable)
-            w.setContentSize(NSSize(width: 1000, height: 700))
+            w.setContentSize(NSSize(width: PolyPlayApp.size.width, height: PolyPlayApp.size.height))
             w.collectionBehavior.insert(.fullScreenNone)
         }
     }
@@ -21,18 +34,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @main
 struct PolyPlayApp: App {
+    static let size = CGSize(width: 960, height: 800)
+
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var library = Library()
     @StateObject private var player = Player()
     @StateObject private var streams = StreamStore()
+    @StateObject private var browser = Browser()
 
     var body: some Scene {
         WindowGroup("poly play") {
-            ContentView()
+            ContentView(browser: browser)
                 .environmentObject(library)
                 .environmentObject(player)
                 .environmentObject(streams)
-                .frame(width: 1000, height: 700)
+                .frame(width: PolyPlayApp.size.width, height: PolyPlayApp.size.height)
                 .preferredColorScheme(.light)
         }
         .windowStyle(.hiddenTitleBar)

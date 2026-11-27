@@ -35,6 +35,11 @@ Appen er ikke signeret med et Apple-udviklercertifikat, så macOS siger måske, 
 | **bland** / **gentag** | tilfældig rækkefølge / start forfra |
 | favoritstreams | klik for at spille. Indsæt et link (`https://…`, også `.pls`/`.m3u`) og tryk **+ tilføj**. Skriv evt. et navn foran linket: `dr p6 https://…`. Højreklik for at omdøbe eller slette |
 
+| ⌘W | skjuler vinduet – musikken spiller videre. Klik på ikonet i dock'en for at få det frem. ⌘Q lukker |
+| træk ≡ | flyt en stream op eller ned i listen |
+
+Arkivet huskes mellem gangene (`~/Library/Application Support/PolyPlay/library.json`), så listen er der med det samme. Bagefter tjekker appen mappen i baggrunden og læser kun nye eller ændrede filer.
+
 Album = én mappe. Kunstner, album og titel læses fra filernes tags; mangler de, bruges mappenavnene (`kunstner/album/01 titel.mp3`).
 Cover hentes fra filens tags eller fra et billede i albummappen (`cover.jpg`, `folder.jpg` …).
 

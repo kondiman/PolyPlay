@@ -79,8 +79,8 @@ final class Browser: ObservableObject {
         switch e.keyCode {
         case 125: move(1); return true            // pil ned
         case 126: move(-1); return true           // pil op
-        case 123: column = Column(rawValue: max(0, column.rawValue - 1)) ?? .artists; return true
-        case 124: column = Column(rawValue: min(2, column.rawValue + 1)) ?? .tracks; return true
+        case 123: goTo(Column(rawValue: max(0, column.rawValue - 1)) ?? .artists); return true   // pil venstre
+        case 124: goTo(Column(rawValue: min(2, column.rawValue + 1)) ?? .tracks); return true    // pil højre
         case 36, 76: activate(); return true      // return / enter
         case 49: player?.togglePlayPause(); return true   // mellemrum
         default: break
@@ -143,9 +143,27 @@ final class Browser: ObservableObject {
         }
     }
 
+    /// skift kolonne og sørg for at der er noget markeret i den
+    func goTo(_ c: Column) {
+        column = c
+        switch c {
+        case .artists:
+            if artistID == nil, let a = artists.first { selectArtist(a.id) }
+            scrollArtist = artistID
+        case .albums:
+            if album == nil, let a = albums.first { selectAlbum(a.id) }
+            scrollAlbum = albumID
+        case .tracks:
+            if trackID == nil || !tracks.contains(where: { $0.id == trackID }) {
+                trackID = tracks.first?.id
+            }
+            scrollTrack = trackID
+        }
+    }
+
     private func activate() {
         switch column {
-        case .artists: column = .albums
+        case .artists: goTo(.albums)
         case .albums: if let a = album { player?.playAlbum(a) }
         case .tracks:
             if let t = tracks.first(where: { $0.id == trackID }) ?? tracks.first {

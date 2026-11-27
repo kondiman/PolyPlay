@@ -1,24 +1,30 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
     @EnvironmentObject var streams: StreamStore
-    @StateObject private var browser = Browser()
+    @ObservedObject var browser: Browser
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.top, 34)
             HLine().padding(.top, 18)
-            playerSection
-                .padding(.top, 22)
-            HLine().padding(.top, 18)
+            VStack(alignment: .leading, spacing: 14) {
+                SectionTitle(text: "afspiller")
+                DisplayView(meter: player.meter)
+            }
+            .padding(.top, 22)
+            controls
+                .padding(.top, 20)
+            HLine().padding(.top, 14)
             HStack(alignment: .top, spacing: 0) {
                 LibraryPane(browser: browser)
-                    .frame(width: 624)
-                VLine().padding(.leading, 24).padding(.trailing, 24)
+                    .frame(width: 626)
+                VLine().padding(.leading, 24).padding(.trailing, 22)
                 StreamsPane()
             }
             .padding(.top, 20)
@@ -36,8 +42,8 @@ struct ContentView: View {
             browser.installKeyMonitor()
             DispatchQueue.main.async { AppDelegate.lockWindows() }
         }
-        .onChange(of: library.isScanning) { scanning in
-            if !scanning { browser.ensureSelection() }
+        .onChange(of: library.artists) { _ in
+            browser.ensureSelection()
         }
         .onChange(of: player.current) { t in
             if let t, browser.album?.tracks.contains(t) == true {
@@ -52,73 +58,50 @@ struct ContentView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("poly play").font(Theme.font(28, .medium))
-                Text("music player").font(Theme.font(12)).foregroundColor(Theme.secondary)
+                Text("poly play").font(Theme.font(28, .medium)).fixedSize()
+                Text("music player").font(Theme.font(12)).foregroundColor(Theme.secondary).fixedSize()
             }
             .frame(width: 274, alignment: .leading)
             Vents()
             Spacer()
             Lamp(on: player.state == .playing)
-            Text("on").font(Theme.font(11, .medium)).padding(.leading, 10)
+            Text("on").font(Theme.font(11, .medium)).padding(.leading, 10).fixedSize()
         }
     }
 
-    // MARK: afspiller
+    // MARK: tangenter, vælgere og drejeknapper
 
-    private var playerSection: some View {
-        HStack(alignment: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 14) {
-                SectionTitle(text: "afspiller")
-                DisplayView(meter: player.meter)
-                transport.padding(.top, 6)
+    private var controls: some View {
+        HStack(alignment: .top, spacing: 18) {
+            BraunKey(symbol: "backward.end.fill", label: "forrige") { player.previous() }
+            BraunKey(symbol: "play.fill", label: "afspil", on: player.state == .playing) { playOrStart() }
+            BraunKey(symbol: "pause.fill", label: "pause", on: player.state == .paused) {
+                if player.state == .paused { player.resume() } else { player.pause() }
             }
-            .frame(width: 600, alignment: .leading)
+            BraunKey(symbol: "stop.fill", label: "stop") { player.stop() }
+            BraunKey(symbol: "forward.end.fill", label: "næste") { player.next() }
+
+            VLine().frame(height: 58).padding(.top, -4)
+
+            BraunKey(symbol: "shuffle", label: "bland", on: player.shuffle) { player.shuffle.toggle() }
+            BraunKey(symbol: "repeat", label: "gentag", on: player.repeatAll) { player.repeatAll.toggle() }
 
             Spacer(minLength: 0)
 
-            HStack(alignment: .top, spacing: 8) {
-                Knob(value: $player.volume, radius: 36, label: "volume", bigScale: true)
-                Knob(value: $player.balance, radius: 18, label: "balance", bigScale: false, detent: 0.5)
-                    .padding(.top, 14)
+            HStack(alignment: .top, spacing: 30) {
+                knobColumn(Knob(value: $player.volume, radius: 25, label: "volume", bigScale: false), "volume")
+                knobColumn(Knob(value: $player.balance, radius: 18, label: "balance", bigScale: false, detent: 0.5), "balance")
             }
-            .padding(.top, 28)
-
-            Spacer(minLength: 24)
-
-            VStack(alignment: .leading, spacing: 14) {
-                SectionTitle(text: "kilde")
-                PushButton(label: "bibliotek", on: player.source == .library && player.hasSomething) {
-                    player.switchToLibrary()
-                }
-                .padding(.top, 8)
-                PushButton(label: "streams", on: player.source == .stream) {
-                    if player.source != .stream, let s = player.lastStream ?? streams.items.first {
-                        player.playStream(s)
-                    }
-                }
-            }
-            .frame(width: 100, alignment: .leading)
+            .padding(.top, -19)
         }
     }
 
-    private var transport: some View {
-        HStack(spacing: 0) {
-            PushButton(label: "forrige") { player.previous() }
-                .frame(width: 92, alignment: .leading)
-            PushButton(label: "afspil", on: player.state == .playing) { playOrStart() }
-                .frame(width: 92, alignment: .leading)
-            PushButton(label: "pause", on: player.state == .paused) {
-                player.state == .paused ? player.resume() : player.pause()
-            }
-            .frame(width: 92, alignment: .leading)
-            PushButton(label: "stop") { player.stop() }
-                .frame(width: 92, alignment: .leading)
-            PushButton(label: "næste") { player.next() }
-                .frame(width: 84, alignment: .leading)
-            VLine().frame(height: 28).padding(.trailing, 26)
-            PushButton(label: "bland", on: player.shuffle) { player.shuffle.toggle() }
-                .frame(width: 80, alignment: .leading)
-            PushButton(label: "gentag", on: player.repeatAll) { player.repeatAll.toggle() }
+    /// drejeknap med label på samme linje som tangenternes labels
+    private func knobColumn(_ knob: Knob, _ label: String) -> some View {
+        VStack(spacing: 0) {
+            knob.frame(width: 102, height: 80)
+            Text(label).font(Theme.font(11)).foregroundColor(Theme.text).fixedSize()
+                .padding(.top, -2)
         }
     }
 
@@ -141,60 +124,72 @@ struct DisplayView: View {
     @ObservedObject var meter: Meter
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(formatTime(meter.position))
-                            .font(.system(size: 32, weight: .light).monospacedDigit())
-                            .foregroundColor(Theme.lcd)
-                        Text(durationText)
-                            .font(.system(size: 13).monospacedDigit())
-                            .foregroundColor(Theme.lcdDim)
-                    }
-                    Text(player.errorText ?? player.formatInfo)
-                        .font(Theme.font(10))
-                        .foregroundColor(Theme.lcdDim)
-                        .lineLimit(1)
+        HStack(alignment: .top, spacing: 18) {
+            cover
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 18) {
+                    counter.frame(width: 150, alignment: .leading)
+                    info.frame(maxWidth: .infinity, alignment: .leading)
+                    vu.frame(width: 200)
                 }
-                .frame(width: 176, alignment: .leading)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(line1).font(Theme.font(11)).foregroundColor(Theme.lcdDim)
-                    Text(line2).font(Theme.font(17, .medium)).foregroundColor(Theme.lcd)
-                    Text(line3).font(Theme.font(11)).foregroundColor(Theme.lcdDim)
-                }
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                cover
-
-                SpectrumView(values: meter.spectrum)
-                    .frame(width: 122, height: 54)
-                    .padding(.top, 6)
+                .frame(height: 104, alignment: .top)
+                ProgressBar(meter: meter)
+                    .padding(.top, 2)
             }
-            ProgressBar(meter: meter)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 12)
-        .padding(.bottom, 12)
-        .frame(width: 560, height: 98)
-        .background(
-            RoundedRectangle(cornerRadius: 4).fill(Theme.displayBG)
-        )
-        .background(
-            RoundedRectangle(cornerRadius: 5).fill(Color.white).offset(y: 1)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 4).stroke(Color(hex: 0x9a9c99), lineWidth: 1)
-        )
+        .padding(16)
+        .frame(maxWidth: .infinity)
+        .frame(height: 150)
+        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.displayBG))
+        .background(RoundedRectangle(cornerRadius: 5).fill(Color.white).offset(y: 1))
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(hex: 0x9a9c99), lineWidth: 1))
+    }
+
+    // tid, resttid, nummer x af y, format
+    private var counter: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(formatTime(meter.position))
+                .font(.system(size: 40, weight: .light).monospacedDigit())
+                .foregroundColor(Theme.lcd)
+                .fixedSize()
+            Text(durationText)
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundColor(Theme.lcdDim)
+                .fixedSize()
+            Text(player.trackOfText)
+                .font(Theme.font(12)).foregroundColor(Theme.lcdDim)
+                .padding(.top, 10)
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1)
+    }
+
+    /// mp3 · 320 kbps · 44.1 khz · stereo (eller fejl)
+    private var formatLine: String {
+        if let e = player.errorText { return e }
+        return [player.formatInfo, player.formatInfo2].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private var durationText: String {
         if player.isLive { return "live" }
-        let d: String = player.duration > 0 ? formatTime(player.duration) : "--:--"
-        return "/ " + d
+        guard player.duration > 0 else { return "/ --:--" }
+        let left: Double = max(0, player.duration - meter.position)
+        return "/ " + formatTime(player.duration) + "   −" + formatTime(left)
+    }
+
+    // kunstner, titel, album · år, genre, næste
+    private var info: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(line1).font(Theme.font(13)).foregroundColor(Theme.lcdDim)
+            Text(line2).font(Theme.font(22, .medium)).foregroundColor(Theme.lcd)
+            Text(line3).font(Theme.font(13)).foregroundColor(Theme.lcdDim)
+            Text(line4).font(Theme.font(11)).foregroundColor(Theme.lcdDim)
+            Spacer(minLength: 0)
+            Text(player.nextText).font(Theme.font(10)).foregroundColor(Theme.lcdDim)
+        }
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .padding(.top, 4)
     }
 
     private var line1: String {
@@ -209,10 +204,26 @@ struct DisplayView: View {
     }
     private var line3: String {
         if let t = player.current {
-            return t.number > 0 ? "\(t.album.lowercased()) · \(String(format: "%02d", t.number))" : t.album.lowercased()
+            return t.year.isEmpty ? t.album.lowercased() : t.album.lowercased() + " · " + t.year
         }
         if let s = player.currentStream { return URL(string: s.url)?.host ?? "" }
         return "vælg et nummer"
+    }
+    private var line4: String {
+        if let t = player.current { return t.genre.lowercased() }
+        return ""
+    }
+
+    private var vu: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SpectrumView(values: meter.spectrum)
+                .frame(width: 200, height: 72)
+            Text(formatLine)
+                .font(Theme.font(10)).foregroundColor(Theme.lcdDim)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.top, 10)
     }
 
     private var cover: some View {
@@ -223,35 +234,38 @@ struct DisplayView: View {
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 58, height: 58)
+                    .frame(width: 118, height: 118)
                     .clipShape(RoundedRectangle(cornerRadius: 2))
             } else {
-                // tomt cover i samme stil som displayet
                 RoundedRectangle(cornerRadius: 2)
                     .fill(LinearGradient(colors: [Color(hex: 0x5d6f55), Color(hex: 0x1e241c)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 58, height: 58)
-                Circle().fill(Theme.lcd.opacity(0.55)).frame(width: 25, height: 25).offset(x: 7, y: -5)
+                    .frame(width: 118, height: 118)
+                Circle().fill(Theme.lcd.opacity(0.55)).frame(width: 52, height: 52).offset(x: 14, y: -9)
             }
         }
-        .frame(width: 60, height: 60)
+        .frame(width: 120, height: 120)
         .accessibilityLabel("cover")
     }
 }
 
+/// VU / spektrum: almindelige søjler (tegnes om hver gang værdierne ændrer sig)
 struct SpectrumView: View {
     var values: [Float]
     var body: some View {
-        Canvas { ctx, size in
-            let n = values.count
-            guard n > 0 else { return }
-            let step = size.width / CGFloat(n)
-            let w = step * 0.64
-            for (i, v) in values.enumerated() {
-                let h = max(2, CGFloat(v) * size.height)
-                let r = CGRect(x: CGFloat(i) * step, y: size.height - h, width: w, height: h)
-                ctx.fill(Path(r), with: .color(Theme.lcd.opacity(0.85)))
+        GeometryReader { geo in
+            let n: Int = max(1, values.count)
+            let step: CGFloat = geo.size.width / CGFloat(n)
+            let barWidth: CGFloat = step * 0.62
+            HStack(alignment: .bottom, spacing: step - barWidth) {
+                ForEach(0..<values.count, id: \.self) { i in
+                    let h: CGFloat = max(2, CGFloat(values[i]) * geo.size.height)
+                    Rectangle()
+                        .fill(Theme.lcd.opacity(0.85))
+                        .frame(width: barWidth, height: h)
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottomLeading)
         }
         .accessibilityHidden(true)
     }
@@ -349,11 +363,22 @@ struct LibraryPane: View {
         return "dobbeltklik for at spille · skriv for at hoppe"
     }
 
+    /// kolonneoverskrift; den aktive (piletasterne) får en grøn streg
     private func header(_ s: String, _ c: Browser.Column) -> some View {
-        Text(s)
+        let active: Bool = browser.column == c
+        return Text(s)
             .font(Theme.font(11, .semibold))
-            .foregroundColor(browser.column == c ? Theme.text : Theme.secondary)
-            .onTapGesture { browser.column = c }
+            .foregroundColor(active ? Theme.text : Theme.secondary)
+            .fixedSize()
+            .overlay(
+                Rectangle()
+                    .fill(Theme.greenTop)
+                    .frame(height: 2)
+                    .opacity(active ? 1 : 0)
+                    .offset(y: 9),
+                alignment: .bottom
+            )
+            .onTapGesture { browser.goTo(c) }
     }
 
     // kunstnere
@@ -500,12 +525,11 @@ struct StreamsPane: View {
 
     @State private var newLink = ""
     @State private var invalid = false
+    @State private var dragging: StreamItem?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionTitle(text: "favoritstreams").padding(.bottom, 16)
-            Text("station").font(Theme.font(11, .semibold)).foregroundColor(Theme.secondary)
-            HLine().padding(.top, 8)
+            SectionTitle(text: "favoritstreams").padding(.bottom, 12)
 
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -522,12 +546,19 @@ struct StreamsPane: View {
                                     .truncationMode(.middle)
                             }
                             Spacer(minLength: 0)
+                            Grip()
                         }
-                        .frame(height: 40)
+                        .frame(height: 38)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             if on { player.stop() } else { player.playStream(s) }
                         }
+                        .onDrag {
+                            dragging = s
+                            return NSItemProvider(object: s.id.uuidString as NSString)
+                        }
+                        .onDrop(of: [UTType.text],
+                                delegate: StreamDropDelegate(target: s, store: streams, dragging: $dragging))
                         .contextMenu {
                             Button("omdøb") { rename(s) }
                             Button("kopiér link") {
@@ -586,5 +617,41 @@ struct StreamsPane: View {
 
     private func shortURL(_ s: String) -> String {
         s.replacingOccurrences(of: #"^[a-z]+://"#, with: "", options: .regularExpression)
+    }
+}
+
+// MARK: - træk streams op og ned
+
+struct Grip: View {
+    var body: some View {
+        VStack(spacing: 2.4) {
+            ForEach(0..<3, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 0.8).fill(Color(hex: 0x8a8c8a)).frame(width: 12, height: 1.6)
+            }
+        }
+        .frame(width: 20, height: 20)
+        .accessibilityLabel("træk for at flytte")
+    }
+}
+
+struct StreamDropDelegate: DropDelegate {
+    let target: StreamItem
+    let store: StreamStore
+    @Binding var dragging: StreamItem?
+
+    func dropEntered(info: DropInfo) {
+        guard let d = dragging, d.id != target.id,
+              let from = store.items.firstIndex(where: { $0.id == d.id }),
+              let to = store.items.firstIndex(where: { $0.id == target.id }) else { return }
+        withAnimation(.easeOut(duration: 0.15)) {
+            store.items.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
     }
 }

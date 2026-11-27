@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 import AppKit
 
-struct Track: Identifiable, Hashable {
+struct Track: Identifiable, Hashable, Codable {
     var id: URL { url }
     let url: URL
     let title: String
@@ -10,6 +10,8 @@ struct Track: Identifiable, Hashable {
     let album: String
     let number: Int
     let duration: Double
+    var year: String = ""
+    var genre: String = ""
 }
 
 struct Album: Identifiable, Hashable {
@@ -26,24 +28,41 @@ struct Artist: Identifiable, Hashable {
     let albums: [Album]
 }
 
+/// En fil på disken: sti, ændringsdato, størrelse
+struct FileStamp: Hashable, Codable {
+    let url: URL
+    let modified: Double
+    let size: Int
+}
+
+/// Det huskede arkiv (gemmes i ~/Library/Application Support/PolyPlay)
+struct LibraryCache: Codable {
+    var version = 2
+    var folder: String
+    var entries: [Entry]
+    struct Entry: Codable {
+        let stamp: FileStamp
+        let track: Track
+    }
+}
+
 @MainActor
 final class Library: ObservableObject {
     nonisolated static let supported: Set<String> = ["mp3", "mp4", "m4a", "wav", "aif", "aiff", "aac"]
 
     @Published private(set) var artists: [Artist] = []
     @Published private(set) var folder: URL?
+    /// kun true ved allerførste indlæsning af en mappe (uden huskede data)
     @Published private(set) var isScanning = false
     @Published private(set) var scanned = 0
 
     private var scanTask: Task<Void, Never>?
 
     init() {
-        if let path = UserDefaults.standard.string(forKey: "musicFolder") {
-            let url = URL(fileURLWithPath: path, isDirectory: true)
-            if FileManager.default.fileExists(atPath: path) {
-                folder = url
-                rescan()
-            }
+        if let path = UserDefaults.standard.string(forKey: "musicFolder"),
+           FileManager.default.fileExists(atPath: path) {
+            folder = URL(fileURLWithPath: path, isDirectory: true)
+            loadCacheThenRefresh()
         }
     }
 
@@ -65,54 +84,120 @@ final class Library: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url {
             folder = url
             UserDefaults.standard.set(url.path, forKey: "musicFolder")
-            rescan()
+            artists = []
+            refresh(using: [:])
         }
     }
 
-    func rescan() {
+    /// Vis det huskede arkiv med det samme, og tjek bagefter stille og roligt for ændringer.
+    private func loadCacheThenRefresh() {
         guard let root = folder else { return }
         scanTask?.cancel()
-        isScanning = true
-        scanned = 0
         scanTask = Task { [weak self] in
-            let files = await Task.detached(priority: .userInitiated) {
+            let cached: [FileStamp: Track] = await Task.detached(priority: .userInitiated) {
+                Library.readCache(for: root)
+            }.value
+            guard let self else { return }
+            if !cached.isEmpty {
+                let built = await Task.detached(priority: .userInitiated) {
+                    Library.build(Array(cached.values))
+                }.value
+                self.artists = built
+            }
+            self.refresh(using: cached)
+        }
+    }
+
+    /// Gennemgå mappen. Filer der ikke er ændret, genbruges fra arkivet;
+    /// kun nye/ændrede filer læses. Listen opdateres kun hvis noget er ændret.
+    func refresh(using known: [FileStamp: Track]) {
+        guard let root = folder else { return }
+        scanTask?.cancel()
+        let quiet = !known.isEmpty
+        if !quiet { isScanning = true; scanned = 0 }
+
+        scanTask = Task { [weak self] in
+            let stamps: [FileStamp] = await Task.detached(priority: .utility) {
                 Library.findAudioFiles(in: root)
             }.value
 
-            var tracks: [Track] = []
-            tracks.reserveCapacity(files.count)
-            let chunk = 16
+            var result: [FileStamp: Track] = [:]
+            var toRead: [FileStamp] = []
+            for st in stamps {
+                if let t = known[st] { result[st] = t } else { toRead.append(st) }
+            }
+            let removed = known.count != result.count
+
+            let chunk = 8
             var i = 0
-            while i < files.count {
+            while i < toRead.count {
                 if Task.isCancelled { return }
-                let slice = Array(files[i..<min(i + chunk, files.count)])
-                let loaded = await withTaskGroup(of: Track.self) { group -> [Track] in
-                    for url in slice {
-                        group.addTask { await Library.readTrack(url, root: root) }
+                let slice = Array(toRead[i..<min(i + chunk, toRead.count)])
+                let loaded = await withTaskGroup(of: (FileStamp, Track).self) { group -> [(FileStamp, Track)] in
+                    for st in slice {
+                        group.addTask(priority: .utility) { (st, await Library.readTrack(st.url, root: root)) }
                     }
-                    var out: [Track] = []
-                    for await t in group { out.append(t) }
+                    var out: [(FileStamp, Track)] = []
+                    for await pair in group { out.append(pair) }
                     return out
                 }
-                tracks.append(contentsOf: loaded)
+                for (st, t) in loaded { result[st] = t }
                 i += chunk
-                self?.scanned = tracks.count
+                if !quiet { self?.scanned = result.count }
             }
-            let built = Library.build(tracks)
-            self?.artists = built
-            self?.isScanning = false
+
+            guard let self, !Task.isCancelled else { return }
+            if !toRead.isEmpty || removed || !quiet {
+                let snapshot = result
+                let built = await Task.detached(priority: .utility) {
+                    Library.writeCache(snapshot, for: root)
+                    return Library.build(Array(snapshot.values))
+                }.value
+                self.artists = built
+            }
+            self.isScanning = false
         }
+    }
+
+    // MARK: - arkiv på disken
+
+    nonisolated static var cacheURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("PolyPlay", isDirectory: true)
+            .appendingPathComponent("library.json")
+    }
+
+    nonisolated static func readCache(for root: URL) -> [FileStamp: Track] {
+        guard let data = try? Data(contentsOf: cacheURL),
+              let cache = try? JSONDecoder().decode(LibraryCache.self, from: data),
+              cache.version == 2, cache.folder == root.path else { return [:] }
+        var out: [FileStamp: Track] = [:]
+        for e in cache.entries { out[e.stamp] = e.track }
+        return out
+    }
+
+    nonisolated static func writeCache(_ map: [FileStamp: Track], for root: URL) {
+        let cache = LibraryCache(folder: root.path,
+                                 entries: map.map { LibraryCache.Entry(stamp: $0.key, track: $0.value) })
+        guard let data = try? JSONEncoder().encode(cache) else { return }
+        let url = cacheURL
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
     }
 
     // MARK: - scanning (kører udenfor main)
 
-    nonisolated static func findAudioFiles(in root: URL) -> [URL] {
+    nonisolated static func findAudioFiles(in root: URL) -> [FileStamp] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
         guard let e = FileManager.default.enumerator(at: root,
-                                                     includingPropertiesForKeys: [.isRegularFileKey],
+                                                     includingPropertiesForKeys: keys,
                                                      options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
-        var out: [URL] = []
+        var out: [FileStamp] = []
         for case let url as URL in e where supported.contains(url.pathExtension.lowercased()) {
-            out.append(url)
+            let v = try? url.resourceValues(forKeys: Set(keys))
+            let modified: Double = v?.contentModificationDate?.timeIntervalSince1970 ?? 0
+            let size: Int = v?.fileSize ?? 0
+            out.append(FileStamp(url: url, modified: modified, size: size))
         }
         return out
     }
@@ -132,6 +217,7 @@ final class Library: ObservableObject {
         var album = folderAlbum
         var number = fileNumber ?? 0
         var duration = 0.0
+        var year = ""
 
         let asset = AVURLAsset(url: url)
         if let loaded = try? await asset.load(.commonMetadata, .duration) {
@@ -146,30 +232,58 @@ final class Library: ObservableObject {
                     if let s = item.stringValue, !s.isEmpty { artist = s }
                 case .commonKeyAlbumName:
                     if let s = item.stringValue, !s.isEmpty { album = s }
+                case .commonKeyCreationDate:
+                    if let s = item.stringValue { year = String(s.prefix(4)) }
                 default: break
                 }
             }
         }
-        if number == 0, let n = await trackNumber(asset) { number = n }
-        return Track(url: url, title: title, artist: artist, album: album, number: number, duration: duration)
+        let extra = await extraTags(asset)
+        if number == 0, let n = extra.number { number = n }
+        if year.isEmpty { year = extra.year }
+        return Track(url: url, title: title, artist: artist, album: album, number: number,
+                     duration: duration, year: year, genre: extra.genre)
     }
 
-    nonisolated static func trackNumber(_ asset: AVURLAsset) async -> Int? {
-        guard let all = try? await asset.load(.metadata) else { return nil }
+    /// nummer, genre og år fra id3 / itunes-tags
+    nonisolated static func extraTags(_ asset: AVURLAsset) async -> (number: Int?, genre: String, year: String) {
+        guard let all = try? await asset.load(.metadata) else { return (nil, "", "") }
+        var number: Int?
+        var genre = ""
+        var year = ""
         for item in all {
             guard let id = item.identifier else { continue }
-            if id == .id3MetadataTrackNumber {
-                if let s = item.stringValue,
-                   let n = Int(s.split(separator: "/").first?.trimmingCharacters(in: .whitespaces) ?? "") { return n }
-            } else if id == .iTunesMetadataTrackNumber {
-                if let d = item.dataValue, d.count >= 4 {
+            switch id {
+            case .id3MetadataTrackNumber:
+                if number == nil, let s = item.stringValue {
+                    let first = s.split(separator: "/").first.map(String.init) ?? ""
+                    number = Int(first.trimmingCharacters(in: .whitespaces))
+                }
+            case .iTunesMetadataTrackNumber:
+                if number == nil, let d = item.dataValue, d.count >= 4 {
                     let b = [UInt8](d)
                     let n = Int(b[2]) << 8 | Int(b[3])
-                    if n > 0 { return n }
+                    if n > 0 { number = n }
                 }
+            case .id3MetadataContentType, .iTunesMetadataUserGenre, .quickTimeMetadataGenre:
+                if genre.isEmpty, let s = item.stringValue { genre = cleanGenre(s) }
+            case .id3MetadataYear, .id3MetadataRecordingTime, .iTunesMetadataReleaseDate, .quickTimeMetadataYear:
+                if year.isEmpty, let s = item.stringValue {
+                    let y = String(s.prefix(4))
+                    if Int(y) != nil { year = y }
+                }
+            default: break
             }
         }
-        return nil
+        return (number, genre, year)
+    }
+
+    /// id3 skriver nogle gange "(17)" eller "(17)Rock" – behold kun teksten
+    nonisolated static func cleanGenre(_ s: String) -> String {
+        let t = s.replacingOccurrences(of: #"^\(\d+\)"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        if t.isEmpty || Int(t) != nil { return "" }
+        return t
     }
 
     nonisolated static func splitLeadingNumber(_ s: String) -> (Int?, String) {

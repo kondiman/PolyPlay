@@ -9,7 +9,7 @@ enum PlayState { case stopped, playing, paused }
 // MARK: - spektrum (FFT på lydtråden)
 
 final class SpectrumAnalyzer: @unchecked Sendable {
-    static let bands = 22
+    static let bands = 32
     private let n = 1024
     private let log2n: vDSP_Length = 10
     private let setup: FFTSetup
@@ -111,6 +111,7 @@ final class Player: NSObject, ObservableObject {
     }
     @Published private(set) var duration: Double = 0
     @Published private(set) var formatInfo = ""
+    @Published private(set) var formatInfo2 = ""
     @Published private(set) var streamTitle = ""
     @Published private(set) var artwork: NSImage?
     private(set) var spectrum = [Float](repeating: 0, count: SpectrumAnalyzer.bands) {
@@ -142,6 +143,7 @@ final class Player: NSObject, ObservableObject {
     private var queue: [Track] = []
     private var index = 0
     private let analyzer = SpectrumAnalyzer()
+    private var tapInstalled = false
     private var timer: Timer?
 
     // AVPlayer til streams (og som reserve til filer motoren ikke kan læse)
@@ -163,12 +165,6 @@ final class Player: NSObject, ObservableObject {
         engine.connect(node, to: engine.mainMixerNode, format: nil)
         applyVolume()
 
-        let analyzer = self.analyzer
-        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { @Sendable [weak self] buf, _ in
-            guard let bands = analyzer.process(buf) else { return }
-            Task { @MainActor [weak self] in self?.feedSpectrum(bands) }
-        }
-        engine.prepare()
 
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { @Sendable [weak self] _ in
             Task { @MainActor [weak self] in self?.engineReset() }
@@ -208,6 +204,7 @@ final class Player: NSObject, ObservableObject {
         streamTitle = ""
         errorText = nil
         formatInfo = "stream · forbinder …"
+        formatInfo2 = ""
         state = .playing
         generation += 1
         let gen = generation
@@ -251,7 +248,7 @@ final class Player: NSObject, ObservableObject {
             if avLive, state == .stopped, let s = currentStream { playStream(s); return }
             p.play()
         } else if file != nil {
-            if !engine.isRunning { try? engine.start() }
+            try? startEngine()
             node.play()
         } else { return }
         state = .playing
@@ -326,17 +323,17 @@ final class Player: NSObject, ObservableObject {
             engine.disconnectNodeOutput(node)
             engine.connect(node, to: engine.mainMixerNode, format: f.processingFormat)
             node.pan = Float(balance * 2 - 1)
-            if !engine.isRunning { try engine.start() }
+            try startEngine()
             duration = Double(f.length) / f.processingFormat.sampleRate
-            formatInfo = Player.describe(url: track.url, rate: f.fileFormat.sampleRate,
-                                         channels: Int(f.fileFormat.channelCount), duration: duration)
+            (formatInfo, formatInfo2) = Player.describe(url: track.url, rate: f.fileFormat.sampleRate,
+                                                        channels: Int(f.fileFormat.channelCount), duration: duration)
             schedule(from: 0)
             if autoplay { node.play(); state = .playing } else { state = .stopped }
         } catch {
             // fx mp4 med video: lad AVPlayer klare den
             file = nil
             duration = track.duration
-            formatInfo = Player.describe(url: track.url, rate: 0, channels: 0, duration: track.duration)
+            (formatInfo, formatInfo2) = Player.describe(url: track.url, rate: 0, channels: 0, duration: track.duration)
             startAV(track.url, live: false)
             if !autoplay { avPlayer?.pause(); state = .stopped }
         }
@@ -375,6 +372,22 @@ final class Player: NSObject, ObservableObject {
             return
         }
         load(queue[index], autoplay: user ? state != .stopped : true)
+    }
+
+    /// Start lydmotoren og sæt VU-målingen på mixeren, når motoren kører
+    /// (sat på før start, får den på nogle maskiner aldrig lyd).
+    private func startEngine() throws {
+        if !engine.isRunning { try engine.start() }
+        guard !tapInstalled else { return }
+        let mixer = engine.mainMixerNode
+        mixer.removeTap(onBus: 0)
+        let analyzer = self.analyzer
+        let format = mixer.outputFormat(forBus: 0)
+        mixer.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable [weak self] buf, _ in
+            guard let bands = analyzer.process(buf) else { return }
+            Task { @MainActor [weak self] in self?.feedSpectrum(bands) }
+        }
+        tapInstalled = true
     }
 
     private func stopEngine() {
@@ -445,7 +458,8 @@ final class Player: NSObject, ObservableObject {
         node.stop()
         engine.disconnectNodeOutput(node)
         engine.connect(node, to: engine.mainMixerNode, format: f.processingFormat)
-        try? engine.start()
+        tapInstalled = false
+        try? startEngine()
         schedule(from: AVAudioFramePosition(position * f.processingFormat.sampleRate))
         if wasPlaying { node.play() }
     }
@@ -502,20 +516,35 @@ final class Player: NSObject, ObservableObject {
         streamTitle = s.lowercased()
     }
 
-    static func describe(url: URL, rate: Double, channels: Int, duration: Double) -> String {
-        var parts = [url.pathExtension.lowercased()]
-        let compressed = ["mp3", "m4a", "mp4", "aac"].contains(parts[0])
+    static func describe(url: URL, rate: Double, channels: Int, duration: Double) -> (String, String) {
+        var first = [url.pathExtension.lowercased()]
+        let compressed = ["mp3", "m4a", "mp4", "aac"].contains(first[0])
         if compressed, duration > 0,
            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
             let kbps = Int((Double(size) * 8 / duration / 1000).rounded())
-            parts.append("\(kbps) kbps")
+            first.append("\(kbps) kbps")
         }
+        var second: [String] = []
         if rate > 0 {
             let k = rate / 1000
-            parts.append(k == k.rounded() ? "\(Int(k)) khz" : String(format: "%.1f khz", k))
+            second.append(k == k.rounded() ? "\(Int(k)) khz" : String(format: "%.1f khz", k))
         }
-        if channels > 0 { parts.append(channels == 1 ? "mono" : "stereo") }
-        return parts.joined(separator: " · ")
+        if channels > 0 { second.append(channels == 1 ? "mono" : "stereo") }
+        return (first.joined(separator: " · "), second.joined(separator: " · "))
+    }
+
+    // MARK: tekster til displayet
+
+    var trackOfText: String {
+        guard source == .library, current != nil, !queue.isEmpty else { return "" }
+        return "nummer \(index + 1) af \(queue.count)"
+    }
+
+    var nextText: String {
+        guard source == .library, current != nil, !queue.isEmpty else { return "" }
+        if shuffle { return "næste: tilfældigt" }
+        if index + 1 < queue.count { return "næste: " + queue[index + 1].title.lowercased() }
+        return repeatAll ? "næste: " + queue[0].title.lowercased() : "sidste nummer"
     }
 }
 

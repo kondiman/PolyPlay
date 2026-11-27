@@ -94,7 +94,7 @@ struct PushButton: View {
                     .scaleEffect(pressed ? 0.94 : 1)
                     .offset(y: pressed ? 0.8 : 0)
                 if let label {
-                    Text(label).font(Theme.font(11)).foregroundColor(Theme.text)
+                    Text(label).font(Theme.font(11)).foregroundColor(Theme.text).fixedSize()
                 }
             }
             .contentShape(Rectangle())
@@ -125,28 +125,26 @@ struct Knob: View {
 
     private var pad: CGFloat { radius + 26 }
 
+    /// kun selve drejeknappen inkl. skala (label sættes af den der bruger den)
     var body: some View {
-        VStack(spacing: bigScale ? 6 : 8) {
-            ZStack {
-                scale
-                body3D
-                indicator
+        ZStack {
+            scale
+            body3D
+            indicator
+        }
+        .frame(width: pad * 2, height: pad * 2)
+        .contentShape(Circle().inset(by: 18))
+        .gesture(drag)
+        .simultaneousGesture(TapGesture(count: 2).onEnded { if let d = detent { value = d } })
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue("\(Int(value * 10)) af 10")
+        .accessibilityAdjustableAction { dir in
+            switch dir {
+            case .increment: value = min(1, value + 0.05)
+            case .decrement: value = max(0, value - 0.05)
+            @unknown default: break
             }
-            .frame(width: pad * 2, height: pad * 2)
-            .contentShape(Circle().inset(by: 18))
-            .gesture(drag)
-            .simultaneousGesture(TapGesture(count: 2).onEnded { if let d = detent { value = d } })
-            .accessibilityElement()
-            .accessibilityLabel(label)
-            .accessibilityValue("\(Int(value * 10)) af 10")
-            .accessibilityAdjustableAction { dir in
-                switch dir {
-                case .increment: value = min(1, value + 0.05)
-                case .decrement: value = max(0, value - 0.05)
-                @unknown default: break
-                }
-            }
-            Text(label).font(Theme.font(11, .medium)).foregroundColor(Theme.text)
         }
     }
 
@@ -225,6 +223,89 @@ struct Knob: View {
 struct SectionTitle: View {
     var text: String
     var body: some View {
-        Text(text).font(Theme.font(15, .semibold)).foregroundColor(Theme.text)
+        Text(text).font(Theme.font(15, .semibold)).foregroundColor(Theme.text).fixedSize()
+    }
+}
+
+// MARK: - braun-agtig tangent
+
+struct BraunKey: View {
+    var symbol: String          // sf symbol
+    var label: String
+    var on: Bool = false
+    var width: CGFloat = 64
+    var height: CGFloat = 42
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            EmptyView()
+        }
+        .buttonStyle(BraunKeyStyle(symbol: symbol, label: label, on: on, width: width, height: height))
+        .accessibilityLabel(label)
+    }
+}
+
+private struct BraunKeyStyle: ButtonStyle {
+    var symbol: String
+    var label: String
+    var on: Bool
+    var width: CGFloat
+    var height: CGFloat
+
+    private static let side = LinearGradient(colors: [Color(hex: 0xc9cac6), Color(hex: 0x8f918d)],
+                                             startPoint: .top, endPoint: .bottom)
+    private static let top = LinearGradient(colors: [Color(hex: 0xf7f7f5), Color(hex: 0xdcddda)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing)
+    private static let gSide = LinearGradient(colors: [Color(hex: 0x8aa477), Color(hex: 0x4f6343)],
+                                              startPoint: .top, endPoint: .bottom)
+    private static let gTop = LinearGradient(colors: [Color(hex: 0xb3c6a2), Color(hex: 0x8aa477)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing)
+
+    func makeBody(configuration: Configuration) -> some View {
+        let down: CGFloat = configuration.isPressed ? 3 : (on ? 2 : 0)
+        return VStack(spacing: 12) {
+            ZStack(alignment: .top) {
+                // brønd i fronten
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(Theme.line)
+                    .frame(width: width + 6, height: height + 8)
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.white, lineWidth: 1).offset(x: 0.5, y: 1))
+                    .offset(y: -3)
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color(hex: 0x3b3d3c))
+                    .frame(width: width + 4, height: height + 6)
+                    .offset(y: -2)
+                // skygge + selve tangenten
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color.black.opacity(0.35))
+                    .frame(width: width, height: height)
+                    .offset(x: 1, y: 5 + down)
+                    .blur(radius: 1.6)
+                ZStack(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(on ? Self.gSide : Self.side)
+                        .frame(width: width, height: height)
+                    RoundedRectangle(cornerRadius: 2.5)
+                        .fill(on ? Self.gTop : Self.top)
+                        .frame(width: width - 3, height: height - 5)
+                        .offset(y: 1)
+                    Image(systemName: symbol)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(Color(hex: 0x2c2e2d))
+                        .frame(width: width - 3, height: height - 5)
+                        .offset(y: 1)
+                }
+                .offset(y: down)
+            }
+            .frame(width: width + 6, height: height + 5, alignment: .top)
+
+            Text(label)
+                .font(Theme.font(11))
+                .foregroundColor(Theme.text)
+                .fixedSize()
+        }
+        .contentShape(Rectangle())
+        .animation(.easeOut(duration: 0.06), value: configuration.isPressed)
     }
 }

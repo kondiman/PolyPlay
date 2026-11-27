@@ -188,10 +188,11 @@ func makeSpectrumMix(for track: AVAssetTrack, sink: @escaping @Sendable ([Float]
         prepare: tapPrepare,
         unprepare: tapUnprepare,
         process: tapProcess)
-    var tap: MTAudioProcessingTap?
+    var tapRef: Unmanaged<MTAudioProcessingTap>?
     let err = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
-                                         kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
-    guard err == noErr, let tap else { return nil }
+                                         kMTAudioProcessingTapCreationFlag_PostEffects, &tapRef)
+    guard err == noErr, let tapRef else { return nil }
+    let tap: MTAudioProcessingTap = tapRef.takeRetainedValue()
     let params = AVMutableAudioMixInputParameters(track: track)
     params.audioTapProcessor = tap
     let mix = AVMutableAudioMix()

@@ -147,7 +147,7 @@ struct DisplayView: View {
                         Text(formatTime(meter.position))
                             .font(.system(size: 32, weight: .light).monospacedDigit())
                             .foregroundColor(Theme.lcd)
-                        Text(player.isLive ? "live" : "/ " + (player.duration > 0 ? formatTime(player.duration) : "--:--"))
+                        Text(durationText)
                             .font(.system(size: 13).monospacedDigit())
                             .foregroundColor(Theme.lcdDim)
                     }
@@ -188,6 +188,12 @@ struct DisplayView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 4).stroke(Color(hex: 0x9a9c99), lineWidth: 1)
         )
+    }
+
+    private var durationText: String {
+        if player.isLive { return "live" }
+        let d: String = player.duration > 0 ? formatTime(player.duration) : "--:--"
+        return "/ " + d
     }
 
     private var line1: String {
@@ -255,10 +261,15 @@ struct ProgressBar: View {
     @ObservedObject var meter: Meter
     @State private var dragFraction: Double?
 
+    private var progress: Double {
+        guard player.duration > 0 else { return 0 }
+        return min(1, meter.position / player.duration)
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let frac = dragFraction ?? (player.duration > 0 ? min(1, meter.position / player.duration) : 0)
-            let x = geo.size.width * frac
+            let frac: Double = dragFraction ?? progress
+            let x: CGFloat = geo.size.width * CGFloat(frac)
             ZStack(alignment: .leading) {
                 Capsule().fill(Color(hex: 0x1d1f1d)).frame(height: 3)
                 if !player.isLive {
@@ -272,11 +283,13 @@ struct ProgressBar: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { g in
                         guard !player.isLive, player.duration > 0 else { return }
-                        dragFraction = max(0, min(1, g.location.x / geo.size.width))
+                        let f: Double = Double(g.location.x / geo.size.width)
+                        dragFraction = max(0, min(1, f))
                     }
                     .onEnded { g in
                         guard !player.isLive, player.duration > 0 else { return }
-                        player.seek(toFraction: max(0, min(1, g.location.x / geo.size.width)))
+                        let f: Double = Double(g.location.x / geo.size.width)
+                        player.seek(toFraction: max(0, min(1, f)))
                         dragFraction = nil
                     }
             )
@@ -399,7 +412,8 @@ struct LibraryPane: View {
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(browser.tracks) { t in
-                        let playing = player.current == t
+                        let playing: Bool = player.current == t
+                        let active: Bool = playing || browser.trackID == t.id
                         HStack(spacing: 0) {
                             Marker(on: playing, selected: browser.trackID == t.id)
                                 .frame(width: 16, alignment: .leading)
@@ -408,11 +422,11 @@ struct LibraryPane: View {
                                 .foregroundColor(Theme.secondary)
                                 .frame(width: 24, alignment: .leading)
                             Text(t.title.lowercased())
-                                .font(Theme.font(12, playing || browser.trackID == t.id ? .semibold : .regular))
-                                .foregroundColor(playing || browser.trackID == t.id ? Theme.text : Theme.secondary)
+                                .font(active ? Theme.font(12, .semibold) : Theme.font(12))
+                                .foregroundColor(active ? Theme.text : Theme.secondary)
                                 .lineLimit(1)
                             Spacer(minLength: 8)
-                            Text(t.duration > 0 ? formatTime(t.duration).replacingOccurrences(of: "^0", with: "", options: .regularExpression) : "")
+                            Text(shortTime(t.duration))
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundColor(Theme.secondary)
                         }
@@ -434,6 +448,12 @@ struct LibraryPane: View {
             }
         }
     }
+}
+
+func shortTime(_ d: Double) -> String {
+    guard d > 0 else { return "" }
+    let s: String = formatTime(d)
+    return s.hasPrefix("0") ? String(s.dropFirst()) : s
 }
 
 struct Marker: View {

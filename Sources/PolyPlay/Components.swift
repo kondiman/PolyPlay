@@ -182,24 +182,36 @@ struct Knob: View {
             .rotationEffect(.degrees(-135 + 270 * value))
     }
 
+    /// punkt på skalaen: trin 0...10, afstand fra centrum
+    private static func scalePoint(_ step: Int, _ distance: CGFloat, _ center: CGPoint) -> CGPoint {
+        let degrees: Double = -225.0 + 27.0 * Double(step)
+        let rad: Double = degrees * Double.pi / 180.0
+        let dx: CGFloat = distance * CGFloat(cos(rad))
+        let dy: CGFloat = distance * CGFloat(sin(rad))
+        return CGPoint(x: center.x + dx, y: center.y + dy)
+    }
+
     private var scale: some View {
-        Canvas { ctx, size in
+        let r: CGFloat = radius
+        let big: Bool = bigScale
+        return Canvas { ctx, size in
             let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            let numberFont: Font = Theme.font(9)
+            let endFont: Font = Theme.font(8)
             for i in 0...10 {
-                let a = (-135 + 27 * Double(i) - 90) * .pi / 180
-                if bigScale {
-                    let d = radius + 12
-                    let p = CGPoint(x: c.x + d * cos(a), y: c.y + d * sin(a))
-                    ctx.draw(Text("\(i)").font(Theme.font(9)).foregroundColor(Theme.secondary), at: p)
+                if big {
+                    let p = Knob.scalePoint(i, r + 12, c)
+                    let label = Text(String(i)).font(numberFont).foregroundColor(Theme.secondary)
+                    ctx.draw(label, at: p)
                 } else {
-                    let d = radius + 8
-                    let p = CGPoint(x: c.x + d * cos(a), y: c.y + d * sin(a))
-                    ctx.fill(Path(ellipseIn: CGRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2)),
-                             with: .color(Theme.secondary))
+                    let p = Knob.scalePoint(i, r + 8, c)
+                    let dot = CGRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2)
+                    ctx.fill(Path(ellipseIn: dot), with: .color(Theme.secondary))
                     if i == 0 || i == 10 {
-                        let d2 = radius + 16
-                        let q = CGPoint(x: c.x + d2 * cos(a), y: c.y + d2 * sin(a))
-                        ctx.draw(Text(i == 0 ? "0" : "10").font(Theme.font(8)).foregroundColor(Theme.secondary), at: q)
+                        let q = Knob.scalePoint(i, r + 16, c)
+                        let s: String = i == 0 ? "0" : "10"
+                        let label = Text(s).font(endFont).foregroundColor(Theme.secondary)
+                        ctx.draw(label, at: q)
                     }
                 }
             }

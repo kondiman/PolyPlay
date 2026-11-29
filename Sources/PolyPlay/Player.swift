@@ -269,6 +269,7 @@ final class Player: NSObject, ObservableObject {
     private var metaOutput: AVPlayerItemMetadataOutput?
 
     private var artCache: [URL: NSImage] = [:]
+    private var mediaKeys: MediaKeys?   // afspilningstasterne på tastaturet
 
     override init() {
         super.init()
@@ -289,6 +290,8 @@ final class Player: NSObject, ObservableObject {
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+
+        mediaKeys = MediaKeys(player: self)
     }
 
     // MARK: offentlige kommandoer

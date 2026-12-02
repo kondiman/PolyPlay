@@ -8,6 +8,7 @@
 #include <libavutil/avutil.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/mathematics.h>
+#include <libavutil/pixfmt.h>
 #include <libswresample/swresample.h>
 
 struct PDHandle {
@@ -25,6 +26,12 @@ struct PDHandle {
     int abuf_cap;         // i frames
     double next_audio_pts;
     int out_rate;
+    // software-afkodning af billedet
+    AVCodecContext *vctx;
+    AVFrame *vframe;
+    int v_pending;        // der kan ligge flere billeder i afkoderen
+    int v_draining;       // filen er slut: tøm afkoderen
+    int demux_eof;
 };
 
 static void copy_name(char *dst, size_t cap, const char *src) {
@@ -178,17 +185,57 @@ static int decode_audio(PDHandle *h, AVPacket *pkt, double *pts_out) {
     return total;
 }
 
+static int take_frame(PDHandle *h, PDPacket *out) {
+    int r = avcodec_receive_frame(h->vctx, h->vframe);
+    if (r != 0) return 0;
+    AVStream *vs = h->fmt->streams[h->vindex];
+    int64_t ts = h->vframe->best_effort_timestamp;
+    if (ts == AV_NOPTS_VALUE) ts = h->vframe->pts;
+    out->kind = PD_KIND_FRAME;
+    out->pts = ts != AV_NOPTS_VALUE ? ts * av_q2d(vs->time_base) : 0;
+    out->width = h->vframe->width;
+    out->height = h->vframe->height;
+    return 1;
+}
+
 int pd_read(PDHandle *h, PDPacket *out) {
     if (!h || !out) return -1;
     memset(out, 0, sizeof(*out));
 
+    if (h->vctx) {
+        if (h->v_pending || h->v_draining) {
+            av_frame_unref(h->vframe);
+            if (take_frame(h, out)) return 1;
+            h->v_pending = 0;
+            if (h->v_draining) return 0;
+        }
+    }
+    if (h->demux_eof) return 0;
+
     for (;;) {
         av_packet_unref(h->pkt);
         int r = av_read_frame(h->fmt, h->pkt);
-        if (r == AVERROR_EOF) return 0;
         if (r < 0) {
-            if (h->fmt->pb && h->fmt->pb->eof_reached) return 0;
-            return -1;
+            int eof = (r == AVERROR_EOF) || (h->fmt->pb && h->fmt->pb->eof_reached);
+            if (!eof) return -1;
+            h->demux_eof = 1;
+            if (h->vctx) {
+                // tøm de sidste billeder ud af afkoderen
+                avcodec_send_packet(h->vctx, NULL);
+                h->v_draining = 1;
+                av_frame_unref(h->vframe);
+                if (take_frame(h, out)) return 1;
+            }
+            return 0;
+        }
+
+        if (h->pkt->stream_index == h->vindex && h->vctx) {
+            if (avcodec_send_packet(h->vctx, h->pkt) < 0) continue;
+            h->v_pending = 1;
+            av_frame_unref(h->vframe);
+            if (take_frame(h, out)) return 1;
+            h->v_pending = 0;
+            continue;
         }
 
         if (h->pkt->stream_index == h->vindex) {
@@ -223,6 +270,10 @@ int pd_seek(PDHandle *h, double seconds) {
     int64_t ts = (int64_t)(seconds * AV_TIME_BASE);
     int r = av_seek_frame(h->fmt, -1, ts, AVSEEK_FLAG_BACKWARD);
     if (h->actx) avcodec_flush_buffers(h->actx);
+    if (h->vctx) avcodec_flush_buffers(h->vctx);
+    h->v_pending = 0;
+    h->v_draining = 0;
+    h->demux_eof = 0;
     if (h->swr) {
         swr_free(&h->swr);
         av_channel_layout_uninit(&h->swr_in_layout);
@@ -237,9 +288,84 @@ void pd_close(PDHandle *h) {
     if (h->pkt) av_packet_free(&h->pkt);
     if (h->frame) av_frame_free(&h->frame);
     if (h->actx) avcodec_free_context(&h->actx);
+    if (h->vctx) avcodec_free_context(&h->vctx);
+    if (h->vframe) av_frame_free(&h->vframe);
     swr_free(&h->swr);
     av_channel_layout_uninit(&h->swr_in_layout);
     if (h->fmt) avformat_close_input(&h->fmt);
     free(h->abuf);
     free(h);
+}
+
+// ---------------------------------------------------------------------------
+// software-afkodning af billedet
+
+int pd_enable_video_decode(PDHandle *h, int threads) {
+    if (!h || h->vindex < 0) return -1;
+    if (h->vctx) return 0;
+    AVCodecParameters *p = h->fmt->streams[h->vindex]->codecpar;
+    const AVCodec *dec = avcodec_find_decoder(p->codec_id);
+    if (!dec) return -1;
+    AVCodecContext *c = avcodec_alloc_context3(dec);
+    if (!c) return -1;
+    if (avcodec_parameters_to_context(c, p) < 0) { avcodec_free_context(&c); return -1; }
+    c->thread_count = threads;                     // 0 = automatisk
+    c->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+    if (avcodec_open2(c, dec, NULL) < 0) { avcodec_free_context(&c); return -1; }
+    h->vctx = c;
+    h->vframe = av_frame_alloc();
+    if (!h->vframe) { avcodec_free_context(&h->vctx); return -1; }
+    return 0;
+}
+
+void pd_set_skip(PDHandle *h, int level) {
+    if (!h || !h->vctx) return;
+    h->vctx->skip_frame = level >= 1 ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+}
+
+int pd_frame_to_nv12(PDHandle *h, uint8_t *y, int ystride, uint8_t *uv, int uvstride, int width, int height) {
+    if (!h || !h->vframe || !h->vframe->data[0]) return -1;
+    AVFrame *f = h->vframe;
+    int w = width < f->width ? width : f->width;
+    int hh = height < f->height ? height : f->height;
+    int cw = (w + 1) / 2, ch = (hh + 1) / 2;
+
+    switch (f->format) {
+    case AV_PIX_FMT_YUV420P:
+    case AV_PIX_FMT_YUVJ420P: {
+        for (int r = 0; r < hh; r++)
+            memcpy(y + (size_t)r * ystride, f->data[0] + (size_t)r * f->linesize[0], (size_t)w);
+        for (int r = 0; r < ch; r++) {
+            const uint8_t *u = f->data[1] + (size_t)r * f->linesize[1];
+            const uint8_t *v = f->data[2] + (size_t)r * f->linesize[2];
+            uint8_t *d = uv + (size_t)r * uvstride;
+            for (int i = 0; i < cw; i++) { d[2 * i] = u[i]; d[2 * i + 1] = v[i]; }
+        }
+        return 0;
+    }
+    case AV_PIX_FMT_YUV420P10LE: {
+        // 10-bit → 8-bit (skærmen er alligevel 8-bit SDR)
+        for (int r = 0; r < hh; r++) {
+            const uint16_t *s = (const uint16_t *)(f->data[0] + (size_t)r * f->linesize[0]);
+            uint8_t *d = y + (size_t)r * ystride;
+            for (int i = 0; i < w; i++) d[i] = (uint8_t)(s[i] >> 2);
+        }
+        for (int r = 0; r < ch; r++) {
+            const uint16_t *u = (const uint16_t *)(f->data[1] + (size_t)r * f->linesize[1]);
+            const uint16_t *v = (const uint16_t *)(f->data[2] + (size_t)r * f->linesize[2]);
+            uint8_t *d = uv + (size_t)r * uvstride;
+            for (int i = 0; i < cw; i++) { d[2 * i] = (uint8_t)(u[i] >> 2); d[2 * i + 1] = (uint8_t)(v[i] >> 2); }
+        }
+        return 0;
+    }
+    case AV_PIX_FMT_NV12: {
+        for (int r = 0; r < hh; r++)
+            memcpy(y + (size_t)r * ystride, f->data[0] + (size_t)r * f->linesize[0], (size_t)w);
+        for (int r = 0; r < ch; r++)
+            memcpy(uv + (size_t)r * uvstride, f->data[1] + (size_t)r * f->linesize[1], (size_t)cw * 2);
+        return 0;
+    }
+    default:
+        return -2;  // andet billedformat (fx 4:2:2/4:4:4) understøttes ikke
+    }
 }

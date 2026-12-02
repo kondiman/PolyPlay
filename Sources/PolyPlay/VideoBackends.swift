@@ -92,6 +92,11 @@ final class AVPlayerBackend: VideoBackend, @unchecked Sendable {
             // "hev1"-mærket hevc (typisk x265 i mp4) giver sort billede i macOS' egen afspiller
             if let fd = fds.first, fourCC(fd) == "hev1" { throw VideoError.needsFFmpeg }
             if !decodable { throw VideoError.needsFFmpeg }
+            // ingen hardware til netop denne fil (fx 10-bit hevc på ældre Intel): ffmpeg på alle kerner er hurtigere
+            if let fd = fds.first, ["hvc1", "avc1", "avc3"].contains(fourCC(fd)),
+               !MKVBackend.hardwareCanDecode(fd) {
+                throw VideoError.needsFFmpeg
+            }
             let r = CGRect(origin: .zero, size: size).applying(transform)
             let w = abs(r.width), h = abs(r.height)
             if w > 0, h > 0 { aspect = w / h }
@@ -189,10 +194,19 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     private var lastVideoPTS: Double = 0
 
     /// bufferstørrelser: læs videre til der er mindst så meget klar
-    private let wantVideoFrames = 96          // ~4 s ved 24 fps
+    private var wantVideoFrames = 96          // ~4 s ved 24 fps (komprimerede pakker)
     private let wantAudioSeconds = 4.0
-    private let maxVideoFrames = 900
+    private var maxVideoFrames = 900
     private let maxAudioSeconds = 30.0
+
+    /// software-afkodning (ffmpeg) når Macen ikke har hardware til filen
+    private var softwareDecode = false
+    private var pixelPool: CVPixelBufferPool?
+    private var poolSize = (w: 0, h: 0)
+    private var frameFormat: CMVideoFormatDescription?
+    private var lateCount = 0
+    private var skipping = false
+    private var badPixelFormat = false
 
     @discardableResult
     private func locked<T>(_ body: () -> T) -> T {
@@ -271,11 +285,21 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
                                                 extensions: ext as CFDictionary,
                                                 formatDescriptionOut: &vfd)
         }
-        guard st == noErr, let vfd else {
+        // kan Macen afkode netop denne fil i hardware? (fx ikke 10-bit hevc på Intel før 2017)
+        let hardwareOK = st == noErr && vfd != nil && Self.hardwareCanDecode(vfd!)
+        if hardwareOK {
+            videoFormat = vfd
+        } else if pd_enable_video_decode(h, 0) == 0 {
+            // ffmpeg afkoder på alle kerner; bufferen holder færre (store) billeder
+            softwareDecode = true
+            wantVideoFrames = 16           // ~0,7 s færdige billeder
+            maxVideoFrames = 24
+        } else if st == noErr, let vfd {
+            videoFormat = vfd           // sidste udvej: lad Macen prøve i software
+        } else {
             pd_close(h)
             throw VideoError.unsupported("kan ikke læse videoens opsætning")
         }
-        videoFormat = vfd
 
         if info.has_audio != 0 {
             sampleRate = info.sample_rate > 0 ? info.sample_rate : 48000
@@ -297,18 +321,33 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
         if info.display_aspect > 0.2 { aspect = CGFloat(info.display_aspect) }
         var vLabel = vName
         if codec == 2, Self.hvccIs10Bit(edPtr, Int(info.extradata_size)) { vLabel += " 10-bit" }
-        let hw = VTIsHardwareDecodeSupported(codec == 1 ? kCMVideoCodecType_H264 : kCMVideoCodecType_HEVC)
         var parts = [vLabel, "\(info.width)×\(info.height)"]
         if hasAudio {
             let ch = channelLabel(Int(info.audio_channels))
             parts.append(ch.isEmpty ? aName : "\(aName) \(ch)")
         }
-        parts.append(hw ? "hardware" : "software")
+        parts.append(softwareDecode ? "software (alle kerner)" : (videoFormat.map(Self.hardwareCanDecode) == true ? "hardware" : "software"))
         infoText = parts.filter { !$0.isEmpty }.joined(separator: " · ")
 
         queue.sync { handle = h }
         sync.addRenderer(displayLayer)
         if hasAudio { sync.addRenderer(audioRenderer) }
+    }
+
+    /// Spørg VideoToolbox om netop dette format kan afkodes i hardware.
+    static func hardwareCanDecode(_ fd: CMVideoFormatDescription) -> Bool {
+        let spec: [String: Any] = [
+            kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder as String: true
+        ]
+        var session: VTDecompressionSession?
+        let st = VTDecompressionSessionCreate(allocator: kCFAllocatorDefault,
+                                              formatDescription: fd,
+                                              decoderSpecification: spec as CFDictionary,
+                                              imageBufferAttributes: nil,
+                                              outputCallback: nil,
+                                              decompressionSessionOut: &session)
+        if let session { VTDecompressionSessionInvalidate(session) }
+        return st == noErr && session != nil
     }
 
     // MARK: hevc-hjælpere (hvcC-hovedet)
@@ -408,7 +447,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
 
     private func waitForPreroll(deadline: Date) {
         let ready: Bool = locked {
-            eof || (pendingVideo.count >= 24 && (!hasAudio || audioBuffered >= 1.0))
+            eof || (pendingVideo.count >= min(24, wantVideoFrames - 2) && (!hasAudio || audioBuffered >= 1.0))
         }
         if ready || Date() >= deadline || closed {
             if !closed { sync.setRate(1, time: .zero) }
@@ -478,6 +517,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
 
     var failure: String? {
         if displayLayer.status == .failed { return "videoen kan ikke afkodes på denne mac" }
+        if locked({ badPixelFormat }) { return "billedformatet understøttes ikke (kun 4:2:0, 8- eller 10-bit)" }
         return nil
     }
 
@@ -509,7 +549,19 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
                 kick(gen)
                 return
             }
-            if pkt.kind == 1, let sb = makeVideoSample(pkt) {
+            if pkt.kind == 3 {
+                // afkodet billede (software): spring over hvis det allerede er for sent
+                if let sb = frameSample(h, pkt) {
+                    let wasEmpty: Bool = locked {
+                        guard gen == generation else { return false }
+                        let e = pendingVideo.isEmpty
+                        pendingVideo.append(sb)
+                        lastVideoPTS = max(lastVideoPTS, pkt.pts)
+                        return e
+                    }
+                    if wasEmpty { kick(gen) }
+                }
+            } else if pkt.kind == 1, let sb = makeVideoSample(pkt) {
                 let wasEmpty: Bool = locked {
                     guard gen == generation else { return false }
                     let e = pendingVideo.isEmpty
@@ -583,6 +635,79 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
         if locked({ gen == generation && eof && pendingAudio.isEmpty }) {
             audioRenderer.stopRequestingMediaData()
         }
+    }
+
+    /// software: lav et billede-sample, eller nil hvis det er for sent (så springes det over)
+    private func frameSample(_ h: OpaquePointer, _ pkt: PDPacket) -> CMSampleBuffer? {
+        let running = sync.rate > 0
+        let now = sync.currentTime().seconds
+        if running && now.isFinite && pkt.pts < now - 0.03 {
+            lateCount += 1
+            if lateCount >= 4 && !skipping {
+                pd_set_skip(h, 1)           // spring ikke-reference-billeder over, som VLC
+                skipping = true
+            }
+            return nil
+        }
+        lateCount = 0
+        if skipping && (!running || pkt.pts > now + 0.4) {
+            pd_set_skip(h, 0)               // fanget op igen: fuld kvalitet
+            skipping = false
+        }
+
+        let w = Int(pkt.width), hgt = Int(pkt.height)
+        guard w > 0, hgt > 0 else { return nil }
+        if pixelPool == nil || poolSize.w != w || poolSize.h != hgt {
+            let attrs: [String: Any] = [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                kCVPixelBufferWidthKey as String: w,
+                kCVPixelBufferHeightKey as String: hgt,
+                kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()
+            ]
+            var pool: CVPixelBufferPool?
+            CVPixelBufferPoolCreate(kCFAllocatorDefault,
+                                    [kCVPixelBufferPoolMinimumBufferCountKey as String: maxVideoFrames + 6] as CFDictionary,
+                                    attrs as CFDictionary, &pool)
+            pixelPool = pool
+            poolSize = (w, hgt)
+            frameFormat = nil
+        }
+        guard let pool = pixelPool else { return nil }
+        var pbOut: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pbOut) == kCVReturnSuccess,
+              let pb = pbOut else { return nil }
+
+        CVPixelBufferLockBaseAddress(pb, [])
+        var r: Int32 = -1
+        if let y = CVPixelBufferGetBaseAddressOfPlane(pb, 0), let uv = CVPixelBufferGetBaseAddressOfPlane(pb, 1) {
+            r = pd_frame_to_nv12(h,
+                                 y.assumingMemoryBound(to: UInt8.self), Int32(CVPixelBufferGetBytesPerRowOfPlane(pb, 0)),
+                                 uv.assumingMemoryBound(to: UInt8.self), Int32(CVPixelBufferGetBytesPerRowOfPlane(pb, 1)),
+                                 Int32(w), Int32(hgt))
+        }
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        if r == -2 { locked { badPixelFormat = true } }
+        guard r == 0 else { return nil }
+
+        CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+
+        if frameFormat == nil || !CMVideoFormatDescriptionMatchesImageBuffer(frameFormat!, imageBuffer: pb) {
+            var fd: CMVideoFormatDescription?
+            CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pb,
+                                                         formatDescriptionOut: &fd)
+            frameFormat = fd
+        }
+        guard let fd = frameFormat else { return nil }
+        var timing = CMSampleTimingInfo(duration: .invalid,
+                                        presentationTimeStamp: CMTime(seconds: pkt.pts, preferredTimescale: 90000),
+                                        decodeTimeStamp: .invalid)
+        var sb: CMSampleBuffer?
+        let st = CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pb,
+                                                          formatDescription: fd, sampleTiming: &timing,
+                                                          sampleBufferOut: &sb)
+        return st == noErr ? sb : nil
     }
 
     private func makeBlock(_ data: UnsafePointer<UInt8>, _ size: Int) -> CMBlockBuffer? {

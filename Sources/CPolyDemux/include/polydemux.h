@@ -21,8 +21,9 @@ enum {
 
 enum {
     PD_KIND_NONE = 0,
-    PD_KIND_VIDEO = 1,
-    PD_KIND_AUDIO = 2
+    PD_KIND_VIDEO = 1,      // komprimeret videopakke
+    PD_KIND_AUDIO = 2,      // afkodet lyd
+    PD_KIND_FRAME = 3       // afkodet billede (kun efter pd_enable_video_decode)
 };
 
 typedef struct {
@@ -47,6 +48,8 @@ typedef struct {
     int frames;                 // lyd: antal sample-frames
     double pts;                 // sekunder
     int keyframe;               // video
+    int width;                  // afkodet billede
+    int height;
 } PDPacket;
 
 /// Åbn en fil. Returnerer NULL ved fejl.
@@ -60,6 +63,16 @@ int pd_read(PDHandle *h, PDPacket *out);
 int pd_seek(PDHandle *h, double seconds);
 
 void pd_close(PDHandle *h);
+
+/// Afkod billedet med FFmpeg i stedet (når Macen ikke har hardware til formatet).
+/// threads = antal tråde (0 = automatisk). 0 = ok.
+int pd_enable_video_decode(PDHandle *h, int threads);
+
+/// Spring billeder over i afkoderen når den halter: 0 = ingen, 1 = ikke-reference-billeder.
+void pd_set_skip(PDHandle *h, int level);
+
+/// Kopiér seneste afkodede billede (PD_KIND_FRAME) til NV12 (8-bit, bi-planar). 0 = ok.
+int pd_frame_to_nv12(PDHandle *h, uint8_t *y, int ystride, uint8_t *uv, int uvstride, int width, int height);
 
 #ifdef __cplusplus
 }

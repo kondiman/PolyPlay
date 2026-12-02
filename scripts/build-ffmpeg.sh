@@ -2,7 +2,8 @@
 # Bygger et MEGET lille udsnit af FFmpeg (LGPL) til poly play:
 #   - mkv-demuxer (åbner .mkv)
 #   - lyd-dekodere til typiske film-lydspor (AAC, AC-3, E-AC-3, DTS, TrueHD, FLAC, Opus …)
-#   - ingen video-dekodere: billedet afkodes af Macens egen hardware (VideoToolbox)
+#   - hevc/h264 software-afkodere: bruges KUN når Macen ikke har hardware til filen
+#     (fx 10-bit hevc på ældre Intel-Macs). Ellers afkoder Macens egen hardware.
 # Resultat: vendor/ffmpeg/{include,lib} med universelle dylibs (arm64 + x86_64).
 # Kører kun hvis vendor/ffmpeg ikke allerede findes (GitHub Actions cacher mappen).
 set -euo pipefail
@@ -38,10 +39,11 @@ COMMON=(
   --enable-shared
   --disable-static
   --enable-pic
+  --enable-pthreads
   --install-name-dir=@rpath
   --enable-protocol=file
   --enable-demuxer=matroska,mov
-  --enable-decoder=aac,aac_latm,ac3,eac3,dca,truehd,mlp,flac,opus,vorbis,mp3,mp2,mp1,alac,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le
+  --enable-decoder=hevc,h264,aac,aac_latm,ac3,eac3,dca,truehd,mlp,flac,opus,vorbis,mp3,mp2,mp1,alac,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le
   --enable-parser=h264,hevc,aac,aac_latm,ac3,dca,mlp,flac,opus,vorbis,mpegaudio
 )
 
@@ -59,8 +61,9 @@ for ARCH in arm64 x86_64; do
   if [ "$ARCH" != "$HOST" ]; then
     EXTRA+=(--enable-cross-compile --arch="$ARCH" --target-os=darwin)
   fi
-  if [ "$ARCH" = "x86_64" ]; then
-    EXTRA+=(--disable-x86asm)   # kræver ikke nasm; ingen videodekodere alligevel
+  if [ "$ARCH" = "x86_64" ] && ! command -v nasm >/dev/null 2>&1; then
+    echo "  (nasm mangler – bygger uden x86-assembler, langsommere afkodning)"
+    EXTRA+=(--disable-x86asm)
   fi
   "$WORK/ffmpeg-$VER/configure" \
     --prefix="$P" \

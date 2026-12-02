@@ -14,7 +14,7 @@ let package = Package(
             name: "CPolyDemux",
             path: "Sources/CPolyDemux",
             cSettings: [
-                .unsafeFlags(["-I", ffmpeg + "/include"])
+                .unsafeFlags(["-I", ffmpeg + "/include", "-O3"])
             ],
             linkerSettings: [
                 .unsafeFlags(["-L", ffmpeg + "/lib"]),

@@ -8,7 +8,8 @@ En lille, enkel musikafspiller til macOS. Peg den på din musikmappe, browse kun
 ## Film
 
 - Træk en film ind på displayet, eller tryk **åben** ⏏ yderst til højre.
-- Formater: mp4, mov, m4v og mkv med H.264 eller HEVC (H.265), op til 4K. Billedet afkodes af Macens egen hardware.
+- Formater: mp4, mov, m4v og mkv med H.264 eller HEVC (H.265), op til 4K.
+- Kan Macen afkode filen i hardware, gør den det. Ellers (fx 10-bit HEVC på Intel-Macs før 2017) afkoder FFmpeg på alle kerner, og billeder springes over hvis den kommer bagud, så lyden altid kører rent. Infobjælken viser "hardware" eller "software (alle kerner)".
 - Lyd i mkv: AAC, AC-3, E-AC-3, DTS, TrueHD, FLAC, Opus m.fl. (via et lille FFmpeg-udsnit, LGPL).
 - Undertekster: læg `film.srt` (eller `film.da.srt`) i samme mappe som `film.mkv`, så vises de automatisk.
 - Dobbeltklik på billedet = fuld skærm. Esc eller dobbeltklik = tilbage.

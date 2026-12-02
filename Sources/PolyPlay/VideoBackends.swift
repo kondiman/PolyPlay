@@ -181,7 +181,8 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     /// fodrer billede og lyd fra bufferen
     private let feedQueue = DispatchQueue(label: "polyplay.mkv.feed", qos: .userInteractive)
     /// software: afkoder billeder fra pakkekøen (så læsning og lyd aldrig venter på den)
-    private let decodeQueue = DispatchQueue(label: "polyplay.mkv.decode", qos: .userInitiated)
+    /// lavere prioritet end lyden; ffmpeg's tråde arver den
+    private let decodeQueue = DispatchQueue(label: "polyplay.mkv.decode", qos: .utility)
     private let lock = NSLock()
 
     // kun på `queue`
@@ -195,6 +196,10 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     private var generation = 0
     private var lastVideoPTS: Double = 0
     private var pendingPackets: [(Data, Double, Bool)] = []   // software: komprimerede billeder
+
+    // kun på læse-tråden: lydens tid tælles i hele samples fra et ankerpunkt
+    private var audioAnchor: CMTime?
+    private var audioFramesSinceAnchor: Int64 = 0
     private var decodeDone = false
 
     /// bufferstørrelser: læs videre til der er mindst så meget klar
@@ -293,7 +298,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
         let hardwareOK = st == noErr && vfd != nil && Self.hardwareCanDecode(vfd!)
         if hardwareOK {
             videoFormat = vfd
-        } else if pd_enable_video_decode(h, 0) == 0 {
+        } else if pd_enable_video_decode(h, Int32(max(2, ProcessInfo.processInfo.activeProcessorCount - 1))) == 0 {
             // ffmpeg afkoder på alle kerner; bufferen holder færre (store) billeder
             softwareDecode = true
             wantVideoFrames = 16           // ~0,7 s færdige billeder
@@ -602,6 +607,8 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     }
 
     private func readerLoop(_ gen: Int) {
+        audioAnchor = nil           // ny start / efter spoling: nyt ankerpunkt
+        audioFramesSinceAnchor = 0
         while true {
             let state: (go: Bool, full: Bool) = locked {
                 guard gen == generation, !eof else { return (false, false) }
@@ -831,11 +838,31 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     private func makeAudioSample(_ pkt: PDPacket) -> CMSampleBuffer? {
         guard let fd = audioFormat, let data = pkt.data, pkt.frames > 0 else { return nil }
         guard let block = makeBlock(data, Int(pkt.size)) else { return nil }
+
+        // Sammenhængende tid: anker + antal samples. Filens tider (hele ms) giver ellers
+        // små huller/overlap mellem bidderne, som lyder som hak.
+        let rate = sampleRate
+        var pts: CMTime
+        if let anchor = audioAnchor {
+            pts = CMTimeAdd(anchor, CMTime(value: audioFramesSinceAnchor, timescale: rate))
+            // kun ved et reelt spring i filen (>100 ms) synkroniseres der igen
+            if abs(pts.seconds - pkt.pts) > 0.1 {
+                pts = CMTime(seconds: pkt.pts, preferredTimescale: rate)
+                audioAnchor = pts
+                audioFramesSinceAnchor = 0
+            }
+        } else {
+            pts = CMTime(seconds: pkt.pts, preferredTimescale: rate)
+            audioAnchor = pts
+            audioFramesSinceAnchor = 0
+        }
+        audioFramesSinceAnchor += Int64(pkt.frames)
+
         var sb: CMSampleBuffer?
         let st = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
             allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: fd,
             sampleCount: CMItemCount(pkt.frames),
-            presentationTimeStamp: CMTime(seconds: pkt.pts, preferredTimescale: sampleRate),
+            presentationTimeStamp: pts,
             packetDescriptions: nil, sampleBufferOut: &sb)
         return st == noErr ? sb : nil
     }

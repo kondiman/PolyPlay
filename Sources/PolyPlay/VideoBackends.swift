@@ -532,8 +532,10 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
 
     private func startReader() {
         let gen = locked { generation }
+        // hent håndtaget FØR læseren starter (ellers venter vi på en læser der aldrig slutter)
+        let h: OpaquePointer? = queue.sync { handle }
         queue.async { [weak self] in self?.readerLoop(gen) }
-        if softwareDecode, let h = queue.sync(execute: { handle }) {
+        if softwareDecode, let h {
             decodeQueue.async { [weak self] in self?.decoderLoop(gen, h) }
         }
     }

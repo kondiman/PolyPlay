@@ -290,8 +290,15 @@ final class VideoSurfaceNSView: NSView {
             root.addSublayer(l)
         }
         // følg altid fladens størrelse
-        l.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        hosted = l
+        if hosted !== l {
+            l.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+            l.isOpaque = true
+            hosted = l
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            l.frame = root.bounds
+            CATransaction.commit()
+        }
         layoutHosted()
     }
 
@@ -312,6 +319,8 @@ final class VideoSurfaceNSView: NSView {
     }
 
     private func layoutHosted() {
+        let same = root.frame == bounds && (hosted == nil || hosted?.frame == bounds)
+        if same { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         root.frame = bounds
@@ -345,6 +354,16 @@ struct VideoSurface: NSViewRepresentable {
 
 // MARK: - undertekst
 
+/// Undertekst der selv lytter på uret, så resten af videovisningen ikke tegnes om.
+struct ClockSubtitle: View {
+    @ObservedObject var clock: VideoClock
+    var hidden: Bool = false
+    var fontSize: CGFloat
+    var body: some View {
+        SubtitleOverlay(text: hidden ? "" : clock.subtitle, fontSize: fontSize)
+    }
+}
+
 struct SubtitleOverlay: View {
     var text: String
     var fontSize: CGFloat
@@ -371,7 +390,7 @@ struct SubtitleOverlay: View {
 
 struct VideoDisplayView: View {
     @ObservedObject var video: VideoController
-    @ObservedObject var clock: VideoClock
+    let clock: VideoClock
     var width: CGFloat
     var height: CGFloat
     @State private var hover = false
@@ -386,13 +405,13 @@ struct VideoDisplayView: View {
                         .font(Theme.font(12))
                         .foregroundColor(Theme.lcdDim)
                 }
-                SubtitleOverlay(text: video.isFullscreen ? "" : clock.subtitle,
-                                fontSize: max(13, min(24, height * 0.044)))
+                ClockSubtitle(clock: clock, hidden: video.isFullscreen,
+                              fontSize: max(13, min(24, height * 0.044)))
                 if hover && !video.isFullscreen { infoBar }
             }
             .frame(width: width, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(hex: 0x9a9c99), lineWidth: 1))
+            // ingen afrunding/klipning af selve videoen (koster en ekstra tegning pr. billede)
+            .overlay(Rectangle().stroke(Color(hex: 0x9a9c99), lineWidth: 1).allowsHitTesting(false))
             .background(RoundedRectangle(cornerRadius: 5).fill(Color.white).offset(y: 1))
             .contentShape(Rectangle())
             .onHover { hover = $0 }
@@ -476,14 +495,14 @@ struct VideoTimeBar: View {
 
 struct FullscreenVideoView: View {
     @ObservedObject var video: VideoController
-    @ObservedObject var clock: VideoClock
+    let clock: VideoClock
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 Color.black
                 VideoSurface(video: video, fullscreen: true)
-                SubtitleOverlay(text: clock.subtitle, fontSize: max(20, geo.size.height * 0.038))
+                ClockSubtitle(clock: clock, fontSize: max(20, geo.size.height * 0.038))
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { video.exitFullscreen() }

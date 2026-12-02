@@ -69,6 +69,7 @@ final class AVPlayerBackend: VideoBackend, @unchecked Sendable {
         playerLayer = AVPlayerLayer(player: player)
         playerLayer.videoGravity = .resizeAspect
         playerLayer.backgroundColor = CGColor(gray: 0, alpha: 1)
+        playerLayer.isOpaque = true
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
                                                              object: player.currentItem, queue: .main) { [weak self] _ in
             self?.ended = true
@@ -197,6 +198,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
         self.url = url
         displayLayer.videoGravity = .resizeAspect
         displayLayer.backgroundColor = CGColor(gray: 0, alpha: 1)
+        displayLayer.isOpaque = true
     }
 
     deinit {

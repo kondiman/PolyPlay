@@ -16,8 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: vælg xcode
-        run: sudo xcode-select -s /Applications/Xcode_15.4.app || true
+      - name: xcode-version
+        run: xcodebuild -version || true
 
       - name: swift version
         run: swift --version

@@ -171,15 +171,34 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     private let displayLayer = AVSampleBufferDisplayLayer()
     private let audioRenderer = AVSampleBufferAudioRenderer()
     private let sync = AVSampleBufferRenderSynchronizer()
-    private let queue = DispatchQueue(label: "polyplay.mkv", qos: .userInitiated)
+    /// læser filen (ejer ffmpeg-håndtaget)
+    private let queue = DispatchQueue(label: "polyplay.mkv.read", qos: .userInitiated)
+    /// fodrer billede og lyd fra bufferen
+    private let feedQueue = DispatchQueue(label: "polyplay.mkv.feed", qos: .userInteractive)
+    private let lock = NSLock()
 
     // kun på `queue`
     private var handle: OpaquePointer?
+
+    // beskyttet af `lock`
     private var pendingVideo: [CMSampleBuffer] = []
-    private var pendingAudio: [CMSampleBuffer] = []
+    private var pendingAudio: [(CMSampleBuffer, Double)] = []
+    private var audioBuffered: Double = 0
     private var eof = false
     private var generation = 0
     private var lastVideoPTS: Double = 0
+
+    /// bufferstørrelser: læs videre til der er mindst så meget klar
+    private let wantVideoFrames = 96          // ~4 s ved 24 fps
+    private let wantAudioSeconds = 4.0
+    private let maxVideoFrames = 900
+    private let maxAudioSeconds = 30.0
+
+    @discardableResult
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock(); defer { lock.unlock() }
+        return body()
+    }
 
     private var videoFormat: CMVideoFormatDescription?
     private var audioFormat: CMAudioFormatDescription?
@@ -378,10 +397,25 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
         guard !closed else { return }
         if !started {
             started = true
+            startReader()
             startRequests()
-            sync.setRate(1, time: .zero)
+            // kort forspring, så bufferen er fyldt inden første billede
+            waitForPreroll(deadline: Date().addingTimeInterval(1.5))
         } else {
             sync.rate = 1
+        }
+    }
+
+    private func waitForPreroll(deadline: Date) {
+        let ready: Bool = locked {
+            eof || (pendingVideo.count >= 24 && (!hasAudio || audioBuffered >= 1.0))
+        }
+        if ready || Date() >= deadline || closed {
+            if !closed { sync.setRate(1, time: .zero) }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            self?.waitForPreroll(deadline: deadline)
         }
     }
 
@@ -391,18 +425,13 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
         guard !closed else { return }
         let rate = sync.rate
         let target = max(0, min(t, duration > 0 ? duration - 0.5 : t))
+        stopEverything()
         queue.sync {
-            generation += 1
-            displayLayer.stopRequestingMediaData()
-            audioRenderer.stopRequestingMediaData()
-            displayLayer.flush()
-            audioRenderer.flush()
-            pendingVideo.removeAll()
-            pendingAudio.removeAll()
             if let h = handle { _ = pd_seek(h, target) }
-            eof = false
         }
+        locked { eof = false; lastVideoPTS = target }
         sync.setRate(rate, time: CMTime(seconds: target, preferredTimescale: 600))
+        startReader()
         startRequests()
     }
 
@@ -412,18 +441,28 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
         guard !closed else { return }
         closed = true
         sync.rate = 0
+        stopEverything()
         queue.sync {
-            generation += 1
-            displayLayer.stopRequestingMediaData()
-            audioRenderer.stopRequestingMediaData()
-            displayLayer.flush()
-            audioRenderer.flush()
-            pendingVideo.removeAll()
-            pendingAudio.removeAll()
             if let h = handle { pd_close(h) }
             handle = nil
         }
         displayLayer.flushAndRemoveImage()
+    }
+
+    /// stop læser og fodring, tøm buffere og renderere
+    private func stopEverything() {
+        locked { generation += 1 }
+        displayLayer.stopRequestingMediaData()
+        audioRenderer.stopRequestingMediaData()
+        feedQueue.sync {}           // vent på en igangværende fodring
+        queue.sync {}               // læseren ser den nye generation og stopper
+        locked {
+            pendingVideo.removeAll()
+            pendingAudio.removeAll()
+            audioBuffered = 0
+        }
+        displayLayer.flush()
+        audioRenderer.flush()
     }
 
     var currentTime: Double {
@@ -433,7 +472,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
 
     var isFinished: Bool {
         guard started, !closed else { return false }
-        let (done, last) = queue.sync { (eof && pendingVideo.isEmpty, lastVideoPTS) }
+        let (done, last) = locked { (eof && pendingVideo.isEmpty, lastVideoPTS) }
         return done && currentTime >= last - 0.05
     }
 
@@ -442,64 +481,108 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
         return nil
     }
 
-    // MARK: fodring (på `queue`)
+    // MARK: læser (på `queue`): holder bufferen fyldt
+
+    private func startReader() {
+        let gen = locked { generation }
+        queue.async { [weak self] in self?.readerLoop(gen) }
+    }
+
+    private func readerLoop(_ gen: Int) {
+        while true {
+            let state: (go: Bool, full: Bool) = locked {
+                guard gen == generation, !eof else { return (false, false) }
+                let wantMore = pendingVideo.count < wantVideoFrames || (hasAudio && audioBuffered < wantAudioSeconds)
+                let tooMuch = pendingVideo.count >= maxVideoFrames || audioBuffered >= maxAudioSeconds
+                return (true, !wantMore || tooMuch)
+            }
+            if !state.go { return }
+            if state.full {
+                Thread.sleep(forTimeInterval: 0.008)
+                continue
+            }
+            guard let h = handle else { return }
+            var pkt = PDPacket()
+            let r = pd_read(h, &pkt)
+            if r <= 0 {
+                locked { if gen == generation { eof = true } }
+                kick(gen)
+                return
+            }
+            if pkt.kind == 1, let sb = makeVideoSample(pkt) {
+                let wasEmpty: Bool = locked {
+                    guard gen == generation else { return false }
+                    let e = pendingVideo.isEmpty
+                    pendingVideo.append(sb)
+                    lastVideoPTS = max(lastVideoPTS, pkt.pts)
+                    return e
+                }
+                if wasEmpty { kick(gen) }
+            } else if pkt.kind == 2, let sb = makeAudioSample(pkt) {
+                let secs = Double(pkt.frames) / Double(max(1, sampleRate))
+                let wasEmpty: Bool = locked {
+                    guard gen == generation else { return false }
+                    let e = pendingAudio.isEmpty
+                    pendingAudio.append((sb, secs))
+                    audioBuffered += secs
+                    return e
+                }
+                if wasEmpty { kick(gen) }
+            }
+        }
+    }
+
+    /// bufferen fik data efter at have været tom: fodr med det samme
+    private func kick(_ gen: Int) {
+        feedQueue.async { [weak self] in
+            self?.feedVideo(gen)
+            self?.feedAudio(gen)
+        }
+    }
+
+    // MARK: fodring (på `feedQueue`): tager kun fra bufferen, venter aldrig på disken
 
     private func startRequests() {
-        let gen: Int = queue.sync { generation }
-        displayLayer.requestMediaDataWhenReady(on: queue) { [weak self] in
+        let gen = locked { generation }
+        displayLayer.requestMediaDataWhenReady(on: feedQueue) { [weak self] in
             self?.feedVideo(gen)
         }
         if hasAudio {
-            audioRenderer.requestMediaDataWhenReady(on: queue) { [weak self] in
+            audioRenderer.requestMediaDataWhenReady(on: feedQueue) { [weak self] in
                 self?.feedAudio(gen)
             }
         }
     }
 
     private func feedVideo(_ gen: Int) {
-        guard gen == generation, handle != nil else { return }
         while displayLayer.isReadyForMoreMediaData {
-            if pendingVideo.isEmpty {
-                if pendingAudio.count > 400 { break }   // lad lyden tage over et øjeblik
-                if !readOne() { break }
-                continue
+            let next: CMSampleBuffer? = locked {
+                guard gen == generation, !pendingVideo.isEmpty else { return nil }
+                return pendingVideo.removeFirst()
             }
-            displayLayer.enqueue(pendingVideo.removeFirst())
+            guard let sb = next else { break }
+            displayLayer.enqueue(sb)
         }
-        if eof && pendingVideo.isEmpty { displayLayer.stopRequestingMediaData() }
+        if locked({ gen == generation && eof && pendingVideo.isEmpty }) {
+            displayLayer.stopRequestingMediaData()
+        }
     }
 
     private func feedAudio(_ gen: Int) {
-        guard gen == generation, handle != nil else { return }
+        guard hasAudio else { return }
         while audioRenderer.isReadyForMoreMediaData {
-            if pendingAudio.isEmpty {
-                if pendingVideo.count > 120 { break }
-                if !readOne() { break }
-                continue
+            let next: CMSampleBuffer? = locked {
+                guard gen == generation, !pendingAudio.isEmpty else { return nil }
+                let (sb, secs) = pendingAudio.removeFirst()
+                audioBuffered = max(0, audioBuffered - secs)
+                return sb
             }
-            audioRenderer.enqueue(pendingAudio.removeFirst())
+            guard let sb = next else { break }
+            audioRenderer.enqueue(sb)
         }
-        if eof && pendingAudio.isEmpty { audioRenderer.stopRequestingMediaData() }
-    }
-
-    /// Læs én pakke fra filen. false = slut.
-    private func readOne() -> Bool {
-        guard let h = handle, !eof else { return false }
-        var pkt = PDPacket()
-        let r = pd_read(h, &pkt)
-        if r <= 0 {
-            eof = true
-            return false
+        if locked({ gen == generation && eof && pendingAudio.isEmpty }) {
+            audioRenderer.stopRequestingMediaData()
         }
-        if pkt.kind == 1 {
-            if let sb = makeVideoSample(pkt) {
-                pendingVideo.append(sb)
-                lastVideoPTS = max(lastVideoPTS, pkt.pts)
-            }
-        } else if pkt.kind == 2 {
-            if let sb = makeAudioSample(pkt) { pendingAudio.append(sb) }
-        }
-        return true
     }
 
     private func makeBlock(_ data: UnsafePointer<UInt8>, _ size: Int) -> CMBlockBuffer? {

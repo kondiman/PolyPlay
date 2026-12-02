@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.."
 APP="build/Poly Play.app"
 rm -rf build && mkdir -p build
 
+# minimalt ffmpeg-udsnit til mkv (springes over hvis det allerede findes)
+bash scripts/build-ffmpeg.sh
+
 echo "▸ bygger arm64"
 swift build -c release --arch arm64
 echo "▸ bygger x86_64"
@@ -19,6 +22,17 @@ lipo -create \
   -output "$APP/Contents/MacOS/PolyPlay"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
+echo "▸ ffmpeg-biblioteker ind i appen"
+mkdir -p "$APP/Contents/Frameworks"
+# kun navnene appen faktisk slår op (fx libavformat.61.dylib)
+for f in vendor/ffmpeg/lib/*.dylib; do
+  n="$(basename "$f")"
+  if [[ "$n" =~ ^lib[a-z]+\.[0-9]+\.dylib$ ]]; then
+    cp -L "$f" "$APP/Contents/Frameworks/$n"
+  fi
+done
+ls -la "$APP/Contents/Frameworks"
+
 echo "▸ app-ikon"
 ICONSET=build/AppIcon.iconset
 mkdir -p "$ICONSET"
@@ -30,7 +44,10 @@ done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 echo "▸ signerer (ad hoc)"
-codesign --force --deep --sign - "$APP"
+for d in "$APP"/Contents/Frameworks/*.dylib; do
+  codesign --force --sign - "$d"
+done
+codesign --force --sign - "$APP"
 
 echo "▸ zip"
 ditto -c -k --keepParent "$APP" "build/PolyPlay.zip"

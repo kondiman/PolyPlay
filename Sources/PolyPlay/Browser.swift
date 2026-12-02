@@ -20,6 +20,7 @@ final class Browser: ObservableObject {
 
     weak var library: Library?
     weak var player: Player?
+    weak var video: VideoController?
 
     private var typed = ""
     private var lastKey = Date.distantPast
@@ -100,6 +101,20 @@ final class Browser: ObservableObject {
             return false
         }
         if e.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return false }
+
+        // filmtilstand: mellemrum = pause, ← → spol, esc = ud af fuld skærm, f = fuld skærm
+        if let v = video, v.isActive {
+            switch e.keyCode {
+            case 49: v.togglePause(); return true
+            case 123: v.skip(-10); return true
+            case 124: v.skip(30); return true
+            case 53: v.exitFullscreen(); return true
+            case 36, 76: v.toggleFullscreen(); return true
+            default:
+                if e.charactersIgnoringModifiers?.lowercased() == "f" { v.toggleFullscreen(); return true }
+                return false
+            }
+        }
 
         switch e.keyCode {
         case 125: move(1); return true            // pil ned

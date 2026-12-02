@@ -6,32 +6,61 @@ struct ContentView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
     @EnvironmentObject var streams: StreamStore
+    @EnvironmentObject var video: VideoController
     @ObservedObject var browser: Browser
+
+    /// displayets bredde, og højden når en film vises (filmens format, højst 16:9)
+    private let displayWidth: CGFloat = PolyPlayApp.size.width - 56
+    private var videoHeight: CGFloat {
+        let h = displayWidth / max(0.5, video.aspect)
+        return min(h, (displayWidth / 16 * 9).rounded())
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.top, 34)
             HLine().padding(.top, 18)
-            VStack(alignment: .leading, spacing: 14) {
-                SectionTitle(text: "afspiller")
-                DisplayView(meter: player.meter)
+
+            // displayet: musik, eller rullet ned med film
+            Group {
+                if video.isActive {
+                    VideoDisplayView(video: video, clock: video.clock, width: displayWidth, height: videoHeight)
+                        .transition(.asymmetric(insertion: .opacity, removal: .opacity))
+                } else {
+                    VStack(alignment: .leading, spacing: 14) {
+                        SectionTitle(text: "afspiller")
+                        DisplayView(meter: player.meter)
+                    }
+                    .transition(.opacity)
+                }
             }
-            .padding(.top, 22)
+            // højden animeres: displayet "ruller ned" til filmens format og op igen
+            .frame(height: video.isActive ? videoHeight + 40 : 182, alignment: .top)
+            .clipped()
+            .acceptsVideoDrop(video)
+            .padding(.top, video.isActive ? 16 : 22)
+
             // venstre: tangenter + bibliotek · højre: favoritstreams hele vejen ned
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     controls
-                    HLine().padding(.top, 14)
-                    LibraryPane(browser: browser)
-                        .padding(.top, 20)
+                    if !video.isActive {
+                        HLine().padding(.top, 14)
+                        LibraryPane(browser: browser)
+                            .padding(.top, 20)
+                            .transition(.opacity)
+                    }
                 }
                 .frame(width: 626)
                 .frame(maxHeight: .infinity, alignment: .top)
-                VLine().padding(.leading, 24).padding(.trailing, 22)
-                StreamsPane()
+                if !video.isActive {
+                    VLine().padding(.leading, 24).padding(.trailing, 22)
+                    StreamsPane()
+                        .transition(.opacity)
+                }
             }
-            .padding(.top, 22)
+            .padding(.top, video.isActive ? 18 : 22)
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .padding(.horizontal, 28)
@@ -42,6 +71,8 @@ struct ContentView: View {
         .onAppear {
             browser.library = library
             browser.player = player
+            browser.video = video
+            video.attach(player: player)
             browser.ensureSelection()
             browser.installKeyMonitor()
             DispatchQueue.main.async { AppDelegate.lockWindows() }
@@ -74,28 +105,49 @@ struct ContentView: View {
                 Text("volume").font(Theme.font(11)).foregroundColor(Theme.text).fixedSize()
             }
             Spacer(minLength: 16)
-            Lamp(on: player.state == .playing)
+            Lamp(on: player.state == .playing || video.isPlaying)
             Text("on").font(Theme.font(11, .medium)).padding(.leading, 10).fixedSize()
         }
     }
 
-    // MARK: tangenter, vælgere og drejeknapper
+    // MARK: tangenter
+
+    private static let keyWidth: CGFloat = 56
 
     private var controls: some View {
-        HStack(alignment: .top, spacing: 16) {
-            BraunKey(symbol: "backward.end.fill", label: "forrige") { player.previous() }
-            BraunKey(symbol: "play.fill", label: "afspil", on: player.state == .playing) { playOrStart() }
-            BraunKey(symbol: "pause.fill", label: "pause", on: player.state == .paused) {
-                if player.state == .paused { player.resume() } else { player.pause() }
+        let v = video.isActive
+        let w = Self.keyWidth
+        return HStack(alignment: .top, spacing: 12) {
+            // i filmtilstand: forrige/næste spoler 10 s tilbage / 30 s frem
+            BraunKey(symbol: "backward.end.fill", label: v ? "−10 s" : "forrige", width: w) {
+                v ? video.skip(-10) : player.previous()
             }
-            BraunKey(symbol: "stop.fill", label: "stop") { player.stop() }
-            BraunKey(symbol: "forward.end.fill", label: "næste") { player.next() }
+            BraunKey(symbol: "play.fill", label: "afspil",
+                     on: v ? video.isPlaying : player.state == .playing, width: w) {
+                v ? video.play() : playOrStart()
+            }
+            BraunKey(symbol: "pause.fill", label: "pause",
+                     on: v ? !video.isPlaying : player.state == .paused, width: w) {
+                if v { video.togglePause() }
+                else if player.state == .paused { player.resume() } else { player.pause() }
+            }
+            BraunKey(symbol: "stop.fill", label: "stop", width: w) {
+                v ? video.close() : player.stop()
+            }
+            BraunKey(symbol: "forward.end.fill", label: v ? "+30 s" : "næste", width: w) {
+                v ? video.skip(30) : player.next()
+            }
 
             VLine().frame(height: 58).padding(.top, -4)
 
-            BraunKey(symbol: "shuffle", label: "bland", on: player.shuffle) { player.shuffle.toggle() }
-            BraunKey(symbol: "repeat", label: "gentag", on: player.repeatAll) { player.repeatAll.toggle() }
+            BraunKey(symbol: "shuffle", label: "bland", on: player.shuffle && !v, width: w) { player.shuffle.toggle() }
+                .disabled(v).opacity(v ? 0.45 : 1)
+            BraunKey(symbol: "repeat", label: "gentag", on: player.repeatAll && !v, width: w) { player.repeatAll.toggle() }
+                .disabled(v).opacity(v ? 0.45 : 1)
 
+            Spacer(minLength: 0)
+
+            BraunKey(symbol: "eject.fill", label: "åben", width: w) { video.openPanel() }
         }
     }
 

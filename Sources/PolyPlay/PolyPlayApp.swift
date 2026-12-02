@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// fast vinduesstørrelse (virker også på macOS 12)
     static func lockWindows() {
-        for w in NSApp.windows where w.isVisible && w.canBecomeMain {
+        for w in NSApp.windows where w.isVisible && w.canBecomeMain && !(w is FullscreenWindow) {
             w.styleMask.remove(.resizable)
             w.setContentSize(NSSize(width: PolyPlayApp.size.width, height: PolyPlayApp.size.height))
             w.collectionBehavior.insert(.fullScreenNone)
@@ -41,6 +41,7 @@ struct PolyPlayApp: App {
     @StateObject private var player = Player()
     @StateObject private var streams = StreamStore()
     @StateObject private var browser = Browser()
+    @StateObject private var video = VideoController()
 
     var body: some Scene {
         WindowGroup("poly play") {
@@ -48,6 +49,7 @@ struct PolyPlayApp: App {
                 .environmentObject(library)
                 .environmentObject(player)
                 .environmentObject(streams)
+                .environmentObject(video)
                 .frame(width: PolyPlayApp.size.width, height: PolyPlayApp.size.height)
                 .preferredColorScheme(.light)
         }

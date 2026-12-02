@@ -5,10 +5,19 @@ En lille, enkel musikafspiller til macOS. Peg den på din musikmappe, browse kun
 - Formater: mp3, mp4, m4a, wav (og aiff/aac)
 - Kræver macOS 12 Monterey eller nyere, Apple silicon eller Intel
 
+## Film
+
+- Træk en film ind på displayet, eller tryk **åben** ⏏ yderst til højre.
+- Formater: mp4, mov, m4v og mkv med H.264 eller HEVC (H.265), op til 4K. Billedet afkodes af Macens egen hardware.
+- Lyd i mkv: AAC, AC-3, E-AC-3, DTS, TrueHD, FLAC, Opus m.fl. (via et lille FFmpeg-udsnit, LGPL).
+- Undertekster: læg `film.srt` (eller `film.da.srt`) i samme mappe som `film.mkv`, så vises de automatisk.
+- Dobbeltklik på billedet = fuld skærm. Esc eller dobbeltklik = tilbage.
+- Mellemrum = pause · ← / → = 10 s tilbage / 30 s frem · stop = luk filmen.
+
 ## Byg via GitHub
 
 1. Opret et nyt repo og læg hele denne mappe i det (husk den skjulte mappe `.github`).
-2. Push til `main`. Fanen **Actions** bygger automatisk appen (ca. 3–5 min).
+2. Push til `main`. Fanen **Actions** bygger automatisk appen. Første gang tager det 10–15 min, fordi FFmpeg-udsnittet bygges; derefter genbruges det (3–5 min).
 3. Åbn den færdige kørsel og hent **PolyPlay** under *Artifacts*. Det er en zip med `Poly Play.app`.
 4. Vil du have en rigtig download-side: lav et tag, fx `git tag v1.0 && git push --tags`, så bliver zip'en lagt på en GitHub Release.
 

@@ -86,26 +86,38 @@ final class VideoController: ObservableObject {
         clock.reset()
 
         Task { @MainActor [weak self] in
+            var current = b
             do {
-                try await b.prepare()
-                guard let self, self.backend === b else { b.close(); return }
+                do {
+                    try await current.prepare()
+                } catch VideoError.needsFFmpeg {
+                    // macOS kan ikke vise billedet selv → samme fil via ffmpeg + Macens afkoder
+                    current.close()
+                    guard let self, self.backend === current else { return }
+                    let fb = MKVBackend(url: url)
+                    self.backend = fb
+                    current = fb
+                    try await fb.prepare()
+                }
+                guard let self, self.backend === current else { current.close(); return }
                 self.title = url.lastPathComponent
-                self.info = b.infoText
-                self.duration = b.duration
-                self.aspect = b.aspect
-                b.setVolume(Float((self.player?.volume ?? 0.7) * (self.player?.volume ?? 0.7)))
+                self.info = current.infoText
+                self.duration = current.duration
+                self.aspect = current.aspect
+                let vol = self.player?.volume ?? 0.7
+                current.setVolume(Float(vol * vol))
                 if self.isActive {
-                    self.inlineSurface?.attach(b.layer)
+                    self.inlineSurface?.attach(current.layer)
                 } else {
                     withAnimation(.easeInOut(duration: 0.45)) { self.isActive = true }
                 }
-                b.play()
+                current.play()
                 self.isPlaying = true
                 self.startTimer()
             } catch {
-                b.close()
+                current.close()
                 guard let self else { return }
-                if self.backend === b { self.backend = nil }
+                if self.backend === current { self.backend = nil }
                 self.showError(url.lastPathComponent, error.localizedDescription)
             }
         }
@@ -255,11 +267,15 @@ final class FullscreenWindow: NSWindow {
 
 final class VideoSurfaceNSView: NSView {
     private weak var hosted: CALayer?
+    private let root = CALayer()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        // "layer-hosting": vi ejer selv laget, så AppKit ikke rører ved videolaget
+        root.backgroundColor = NSColor.black.cgColor
+        root.masksToBounds = true
+        layer = root
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -268,11 +284,19 @@ final class VideoSurfaceNSView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func attach(_ l: CALayer?) {
-        guard let l, let mine = layer else { return }
-        if l.superlayer === mine { hosted = l; layoutHosted(); return }
-        l.removeFromSuperlayer()
-        mine.addSublayer(l)
+        guard let l else { return }
+        if l.superlayer !== root {
+            l.removeFromSuperlayer()
+            root.addSublayer(l)
+        }
+        // følg altid fladens størrelse
+        l.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         hosted = l
+        layoutHosted()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
         layoutHosted()
     }
 
@@ -281,10 +305,17 @@ final class VideoSurfaceNSView: NSView {
         layoutHosted()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let s = window?.backingScaleFactor { root.contentsScale = s; hosted?.contentsScale = s }
+        layoutHosted()
+    }
+
     private func layoutHosted() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        hosted?.frame = bounds
+        root.frame = bounds
+        hosted?.frame = root.bounds
         CATransaction.commit()
     }
 }

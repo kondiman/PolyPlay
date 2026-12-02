@@ -2,15 +2,19 @@ import Foundation
 import AVFoundation
 import CoreMedia
 import QuartzCore
+import VideoToolbox
 import CPolyDemux
 
 enum VideoError: LocalizedError {
     case open(String)
     case unsupported(String)
+    /// macOS' egen afspiller kan ikke vise billedet (fx hevc mærket "hev1") → brug ffmpeg-vejen
+    case needsFFmpeg
     var errorDescription: String? {
         switch self {
         case .open(let s): return s
         case .unsupported(let s): return s
+        case .needsFFmpeg: return "skifter til ffmpeg"
         }
     }
 }
@@ -82,12 +86,19 @@ final class AVPlayerBackend: VideoBackend, @unchecked Sendable {
 
         var parts: [String] = []
         if let v = tracks.first(where: { $0.mediaType == .video }) {
-            let (size, transform, fds) = try await v.load(.naturalSize, .preferredTransform, .formatDescriptions)
+            let (size, transform, fds, decodable) = try await v.load(.naturalSize, .preferredTransform,
+                                                                     .formatDescriptions, .isDecodable)
+            // "hev1"-mærket hevc (typisk x265 i mp4) giver sort billede i macOS' egen afspiller
+            if let fd = fds.first, fourCC(fd) == "hev1" { throw VideoError.needsFFmpeg }
+            if !decodable { throw VideoError.needsFFmpeg }
             let r = CGRect(origin: .zero, size: size).applying(transform)
             let w = abs(r.width), h = abs(r.height)
             if w > 0, h > 0 { aspect = w / h }
             parts.append(codecName(fds.first))
             parts.append("\(Int(w))×\(Int(h))")
+            if let fd = fds.first {
+                hwText = VTIsHardwareDecodeSupported(CMFormatDescriptionGetMediaSubType(fd)) ? "hardware" : "software"
+            }
         } else {
             throw VideoError.unsupported("filen har intet billede")
         }
@@ -100,14 +111,21 @@ final class AVPlayerBackend: VideoBackend, @unchecked Sendable {
             }
             parts.append(s)
         }
+        parts.append(hwText)
         infoText = parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var hwText = ""
+
+    private func fourCC(_ fd: CMFormatDescription) -> String {
+        let t = CMFormatDescriptionGetMediaSubType(fd)
+        let chars = [24, 16, 8, 0].map { Character(UnicodeScalar(UInt8((t >> $0) & 0xff))) }
+        return String(chars).trimmingCharacters(in: .whitespaces)
     }
 
     private func codecName(_ fd: CMFormatDescription?) -> String {
         guard let fd else { return "" }
-        let t = CMFormatDescriptionGetMediaSubType(fd)
-        let chars = [24, 16, 8, 0].map { Character(UnicodeScalar(UInt8((t >> $0) & 0xff))) }
-        let code = String(chars).trimmingCharacters(in: .whitespaces)
+        let code = fourCC(fd)
         switch code {
         case "avc1", "avc3": return "h264"
         case "hvc1", "hev1": return "hevc"
@@ -188,13 +206,20 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     func prepare() async throws {
         let path = url.path
         // åbning (læser filens hoved) foregår væk fra main
-        let result: (OpaquePointer?, PDInfo) = await Task.detached(priority: .userInitiated) {
+        let result: (OpaquePointer?, PDInfo, [Data]) = await Task.detached(priority: .userInitiated) {
             var info = PDInfo()
             let h = path.withCString { pd_open($0, &info) }
-            return (h, info)
+            var params: [Data] = []
+            // hevc uden opsætning i filhovedet: saml VPS/SPS/PPS op fra selve strømmen
+            if let h, info.video_codec == 2, let ed = info.extradata,
+               MKVBackend.hvccArrayCount(ed, Int(info.extradata_size)) == 0 {
+                params = MKVBackend.inbandHEVCParams(h, nalLength: MKVBackend.hvccNalLength(ed, Int(info.extradata_size)))
+            }
+            return (h, info, params)
         }.value
         guard let h = result.0 else { throw VideoError.open("kan ikke åbne filen") }
         var info = result.1
+        let inband = result.2
 
         // 1 = h264, 2 = hevc (se polydemux.h)
         let codec = Int(info.video_codec)
@@ -215,11 +240,16 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
             kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms as String: [atom: extradata]
         ]
         var vfd: CMVideoFormatDescription?
-        let st = CMVideoFormatDescriptionCreate(allocator: kCFAllocatorDefault,
+        var st: OSStatus
+        if !inband.isEmpty {
+            st = Self.hevcFormat(from: inband, nalLength: Self.hvccNalLength(edPtr, Int(info.extradata_size)), out: &vfd)
+        } else {
+            st = CMVideoFormatDescriptionCreate(allocator: kCFAllocatorDefault,
                                                 codecType: codec == 1 ? kCMVideoCodecType_H264 : kCMVideoCodecType_HEVC,
                                                 width: info.width, height: info.height,
                                                 extensions: ext as CFDictionary,
                                                 formatDescriptionOut: &vfd)
+        }
         guard st == noErr, let vfd else {
             pd_close(h)
             throw VideoError.unsupported("kan ikke læse videoens opsætning")
@@ -244,16 +274,92 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
 
         duration = info.duration
         if info.display_aspect > 0.2 { aspect = CGFloat(info.display_aspect) }
-        var parts = [vName, "\(info.width)×\(info.height)"]
+        var vLabel = vName
+        if codec == 2, Self.hvccIs10Bit(edPtr, Int(info.extradata_size)) { vLabel += " 10-bit" }
+        let hw = VTIsHardwareDecodeSupported(codec == 1 ? kCMVideoCodecType_H264 : kCMVideoCodecType_HEVC)
+        var parts = [vLabel, "\(info.width)×\(info.height)"]
         if hasAudio {
             let ch = channelLabel(Int(info.audio_channels))
             parts.append(ch.isEmpty ? aName : "\(aName) \(ch)")
         }
+        parts.append(hw ? "hardware" : "software")
         infoText = parts.filter { !$0.isEmpty }.joined(separator: " · ")
 
         queue.sync { handle = h }
         sync.addRenderer(displayLayer)
         if hasAudio { sync.addRenderer(audioRenderer) }
+    }
+
+    // MARK: hevc-hjælpere (hvcC-hovedet)
+
+    /// antal parameter-arrays i hvcC (0 = VPS/SPS/PPS ligger kun i strømmen)
+    static func hvccArrayCount(_ p: UnsafePointer<UInt8>, _ size: Int) -> Int {
+        size > 22 ? Int(p[22]) : 0
+    }
+
+    static func hvccNalLength(_ p: UnsafePointer<UInt8>, _ size: Int) -> Int {
+        size > 21 ? Int(p[21] & 0x03) + 1 : 4
+    }
+
+    /// general_profile_idc 2 = Main 10
+    static func hvccIs10Bit(_ p: UnsafePointer<UInt8>, _ size: Int) -> Bool {
+        size > 1 && (p[1] & 0x1f) == 2
+    }
+
+    /// Læs de første pakker og saml VPS (32), SPS (33) og PPS (34). Spoler tilbage til start bagefter.
+    static func inbandHEVCParams(_ h: OpaquePointer, nalLength: Int) -> [Data] {
+        var found: [UInt8: Data] = [:]
+        var pkt = PDPacket()
+        for _ in 0..<800 {
+            if pd_read(h, &pkt) <= 0 { break }
+            guard pkt.kind == 1, let d = pkt.data else { continue }
+            let n = Int(pkt.size)
+            var i = 0
+            while i + nalLength <= n {
+                var len = 0
+                for k in 0..<nalLength { len = (len << 8) | Int(d[i + k]) }
+                i += nalLength
+                guard len > 0, i + len <= n else { break }
+                let type = (d[i] >> 1) & 0x3f
+                if (32...34).contains(type), found[type] == nil {
+                    found[type] = Data(bytes: d + i, count: len)
+                }
+                i += len
+            }
+            if found.count == 3 { break }
+        }
+        _ = pd_seek(h, 0)
+        return [UInt8(32), 33, 34].compactMap { found[$0] }
+    }
+
+    static func hevcFormat(from params: [Data], nalLength: Int, out: inout CMVideoFormatDescription?) -> OSStatus {
+        var all = Data()
+        var offsets: [Int] = []
+        var sizes: [Int] = []
+        for p in params {
+            offsets.append(all.count)
+            sizes.append(p.count)
+            all.append(p)
+        }
+        var result: CMVideoFormatDescription?
+        let st: OSStatus = all.withUnsafeBytes { raw -> OSStatus in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+            let ptrs: [UnsafePointer<UInt8>] = offsets.map { base + $0 }
+            return ptrs.withUnsafeBufferPointer { pp -> OSStatus in
+                sizes.withUnsafeBufferPointer { ss -> OSStatus in
+                    CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                        allocator: kCFAllocatorDefault,
+                        parameterSetCount: params.count,
+                        parameterSetPointers: pp.baseAddress!,
+                        parameterSetSizes: ss.baseAddress!,
+                        nalUnitHeaderLength: Int32(nalLength),
+                        extensions: nil,
+                        formatDescriptionOut: &result)
+                }
+            }
+        }
+        out = result
+        return st
     }
 
     private static func cString<T>(_ tuple: inout T) -> String {

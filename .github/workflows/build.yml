@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
@@ -21,6 +21,15 @@ jobs:
 
       - name: swift version
         run: swift --version
+
+      - name: husk ffmpeg-udsnittet mellem builds
+        uses: actions/cache@v4
+        with:
+          path: vendor/ffmpeg
+          key: ffmpeg-7.1-${{ runner.os }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+
+      - name: byg ffmpeg (kun første gang, ca. 5-10 min)
+        run: bash scripts/build-ffmpeg.sh
 
       - name: byg Poly Play.app
         run: bash scripts/bundle.sh

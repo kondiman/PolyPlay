@@ -2,6 +2,8 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <errno.h>
 
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
@@ -26,12 +28,10 @@ struct PDHandle {
     int abuf_cap;         // i frames
     double next_audio_pts;
     int out_rate;
-    // software-afkodning af billedet
+    // software-afkodning af billedet (bruges kun fra afkode-tråden)
     AVCodecContext *vctx;
     AVFrame *vframe;
-    int v_pending;        // der kan ligge flere billeder i afkoderen
-    int v_draining;       // filen er slut: tøm afkoderen
-    int demux_eof;
+    AVPacket *vpkt;
 };
 
 static void copy_name(char *dst, size_t cap, const char *src) {
@@ -185,57 +185,17 @@ static int decode_audio(PDHandle *h, AVPacket *pkt, double *pts_out) {
     return total;
 }
 
-static int take_frame(PDHandle *h, PDPacket *out) {
-    int r = avcodec_receive_frame(h->vctx, h->vframe);
-    if (r != 0) return 0;
-    AVStream *vs = h->fmt->streams[h->vindex];
-    int64_t ts = h->vframe->best_effort_timestamp;
-    if (ts == AV_NOPTS_VALUE) ts = h->vframe->pts;
-    out->kind = PD_KIND_FRAME;
-    out->pts = ts != AV_NOPTS_VALUE ? ts * av_q2d(vs->time_base) : 0;
-    out->width = h->vframe->width;
-    out->height = h->vframe->height;
-    return 1;
-}
-
 int pd_read(PDHandle *h, PDPacket *out) {
     if (!h || !out) return -1;
     memset(out, 0, sizeof(*out));
 
-    if (h->vctx) {
-        if (h->v_pending || h->v_draining) {
-            av_frame_unref(h->vframe);
-            if (take_frame(h, out)) return 1;
-            h->v_pending = 0;
-            if (h->v_draining) return 0;
-        }
-    }
-    if (h->demux_eof) return 0;
-
     for (;;) {
         av_packet_unref(h->pkt);
         int r = av_read_frame(h->fmt, h->pkt);
+        if (r == AVERROR_EOF) return 0;
         if (r < 0) {
-            int eof = (r == AVERROR_EOF) || (h->fmt->pb && h->fmt->pb->eof_reached);
-            if (!eof) return -1;
-            h->demux_eof = 1;
-            if (h->vctx) {
-                // tøm de sidste billeder ud af afkoderen
-                avcodec_send_packet(h->vctx, NULL);
-                h->v_draining = 1;
-                av_frame_unref(h->vframe);
-                if (take_frame(h, out)) return 1;
-            }
-            return 0;
-        }
-
-        if (h->pkt->stream_index == h->vindex && h->vctx) {
-            if (avcodec_send_packet(h->vctx, h->pkt) < 0) continue;
-            h->v_pending = 1;
-            av_frame_unref(h->vframe);
-            if (take_frame(h, out)) return 1;
-            h->v_pending = 0;
-            continue;
+            if (h->fmt->pb && h->fmt->pb->eof_reached) return 0;
+            return -1;
         }
 
         if (h->pkt->stream_index == h->vindex) {
@@ -271,9 +231,6 @@ int pd_seek(PDHandle *h, double seconds) {
     int r = av_seek_frame(h->fmt, -1, ts, AVSEEK_FLAG_BACKWARD);
     if (h->actx) avcodec_flush_buffers(h->actx);
     if (h->vctx) avcodec_flush_buffers(h->vctx);
-    h->v_pending = 0;
-    h->v_draining = 0;
-    h->demux_eof = 0;
     if (h->swr) {
         swr_free(&h->swr);
         av_channel_layout_uninit(&h->swr_in_layout);
@@ -290,6 +247,7 @@ void pd_close(PDHandle *h) {
     if (h->actx) avcodec_free_context(&h->actx);
     if (h->vctx) avcodec_free_context(&h->vctx);
     if (h->vframe) av_frame_free(&h->vframe);
+    if (h->vpkt) av_packet_free(&h->vpkt);
     swr_free(&h->swr);
     av_channel_layout_uninit(&h->swr_in_layout);
     if (h->fmt) avformat_close_input(&h->fmt);
@@ -314,8 +272,50 @@ int pd_enable_video_decode(PDHandle *h, int threads) {
     if (avcodec_open2(c, dec, NULL) < 0) { avcodec_free_context(&c); return -1; }
     h->vctx = c;
     h->vframe = av_frame_alloc();
-    if (!h->vframe) { avcodec_free_context(&h->vctx); return -1; }
+    h->vpkt = av_packet_alloc();
+    if (!h->vframe || !h->vpkt) { avcodec_free_context(&h->vctx); return -1; }
     return 0;
+}
+
+int pd_decode_send(PDHandle *h, const uint8_t *data, int size, double pts, int keyframe) {
+    if (!h || !h->vctx) return -1;
+    int r;
+    if (!data) {
+        r = avcodec_send_packet(h->vctx, NULL);        // filen er slut: tøm afkoderen
+    } else {
+        av_packet_unref(h->vpkt);
+        if (av_new_packet(h->vpkt, size) < 0) return -1;
+        memcpy(h->vpkt->data, data, (size_t)size);
+        AVRational tb = h->fmt->streams[h->vindex]->time_base;
+        h->vpkt->pts = (int64_t)llround(pts / av_q2d(tb));
+        h->vpkt->dts = AV_NOPTS_VALUE;
+        if (keyframe) h->vpkt->flags |= AV_PKT_FLAG_KEY;
+        r = avcodec_send_packet(h->vctx, h->vpkt);
+    }
+    if (r == 0) return 1;
+    if (r == AVERROR(EAGAIN)) return 0;
+    if (r == AVERROR_EOF) return 0;
+    return -1;
+}
+
+int pd_decode_receive(PDHandle *h, PDPacket *out) {
+    if (!h || !h->vctx || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    int r = avcodec_receive_frame(h->vctx, h->vframe);
+    if (r == AVERROR(EAGAIN)) return 0;
+    if (r < 0) return -1;                                 // AVERROR_EOF: tømt
+    AVStream *vs = h->fmt->streams[h->vindex];
+    int64_t ts = h->vframe->best_effort_timestamp;
+    if (ts == AV_NOPTS_VALUE) ts = h->vframe->pts;
+    out->kind = PD_KIND_FRAME;
+    out->pts = ts != AV_NOPTS_VALUE ? ts * av_q2d(vs->time_base) : 0;
+    out->width = h->vframe->width;
+    out->height = h->vframe->height;
+    return 1;
+}
+
+void pd_decode_flush(PDHandle *h) {
+    if (h && h->vctx) avcodec_flush_buffers(h->vctx);
 }
 
 void pd_set_skip(PDHandle *h, int level) {

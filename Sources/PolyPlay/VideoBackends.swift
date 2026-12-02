@@ -180,6 +180,8 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     private let queue = DispatchQueue(label: "polyplay.mkv.read", qos: .userInitiated)
     /// fodrer billede og lyd fra bufferen
     private let feedQueue = DispatchQueue(label: "polyplay.mkv.feed", qos: .userInteractive)
+    /// software: afkoder billeder fra pakkekøen (så læsning og lyd aldrig venter på den)
+    private let decodeQueue = DispatchQueue(label: "polyplay.mkv.decode", qos: .userInitiated)
     private let lock = NSLock()
 
     // kun på `queue`
@@ -192,6 +194,8 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     private var eof = false
     private var generation = 0
     private var lastVideoPTS: Double = 0
+    private var pendingPackets: [(Data, Double, Bool)] = []   // software: komprimerede billeder
+    private var decodeDone = false
 
     /// bufferstørrelser: læs videre til der er mindst så meget klar
     private var wantVideoFrames = 96          // ~4 s ved 24 fps (komprimerede pakker)
@@ -447,7 +451,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
 
     private func waitForPreroll(deadline: Date) {
         let ready: Bool = locked {
-            eof || (pendingVideo.count >= min(24, wantVideoFrames - 2) && (!hasAudio || audioBuffered >= 1.0))
+            eof || (pendingVideo.count >= min(24, wantVideoFrames - 4) && (!hasAudio || audioBuffered >= 1.5))
         }
         if ready || Date() >= deadline || closed {
             if !closed { sync.setRate(1, time: .zero) }
@@ -495,10 +499,13 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
         audioRenderer.stopRequestingMediaData()
         feedQueue.sync {}           // vent på en igangværende fodring
         queue.sync {}               // læseren ser den nye generation og stopper
+        decodeQueue.sync {}         // afkoderen ligeså
         locked {
             pendingVideo.removeAll()
             pendingAudio.removeAll()
+            pendingPackets.removeAll()
             audioBuffered = 0
+            decodeDone = false
         }
         displayLayer.flush()
         audioRenderer.flush()
@@ -511,7 +518,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
 
     var isFinished: Bool {
         guard started, !closed else { return false }
-        let (done, last) = locked { (eof && pendingVideo.isEmpty, lastVideoPTS) }
+        let (done, last) = locked { (videoFinishedLocked, lastVideoPTS) }
         return done && currentTime >= last - 0.05
     }
 
@@ -526,14 +533,86 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     private func startReader() {
         let gen = locked { generation }
         queue.async { [weak self] in self?.readerLoop(gen) }
+        if softwareDecode, let h = queue.sync(execute: { handle }) {
+            decodeQueue.async { [weak self] in self?.decoderLoop(gen, h) }
+        }
+    }
+
+    // MARK: afkoder (på `decodeQueue`, kun software)
+
+    private func decoderLoop(_ gen: Int, _ h: OpaquePointer) {
+        var sentEnd = false
+        while true {
+            let (alive, full, fileEnded): (Bool, Bool, Bool) = locked {
+                guard gen == generation else { return (false, false, false) }
+                return (true, pendingVideo.count >= maxVideoFrames, eof)
+            }
+            if !alive { return }
+            if full {
+                Thread.sleep(forTimeInterval: 0.004)
+                continue
+            }
+
+            // hent først færdige billeder ud
+            var out = PDPacket()
+            let rr = pd_decode_receive(h, &out)
+            if rr == 1 {
+                if let sb = frameSample(h, out) {
+                    let wasEmpty: Bool = locked {
+                        guard gen == generation else { return false }
+                        let e = pendingVideo.isEmpty
+                        pendingVideo.append(sb)
+                        lastVideoPTS = max(lastVideoPTS, out.pts)
+                        return e
+                    }
+                    if wasEmpty { kick(gen) }
+                }
+                continue
+            }
+            if rr < 0 && sentEnd {
+                locked { if gen == generation { decodeDone = true } }
+                kick(gen)
+                return
+            }
+
+            // så en ny pakke ind
+            let next: (Data, Double, Bool)? = locked {
+                guard gen == generation, !pendingPackets.isEmpty else { return nil }
+                return pendingPackets.removeFirst()
+            }
+            if let n = next {
+                let (data, pts, key) = n
+                let r: Int32 = data.withUnsafeBytes { raw in
+                    guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+                    return pd_decode_send(h, base, Int32(data.count), pts, key ? 1 : 0)
+                }
+                if r == 0 {
+                    // afkoderen vil af med billeder først: læg pakken tilbage forrest
+                    locked { if gen == generation { pendingPackets.insert((data, pts, key), at: 0) } }
+                }
+            } else if fileEnded && !sentEnd {
+                _ = pd_decode_send(h, nil, 0, 0, 0)
+                sentEnd = true
+            } else {
+                Thread.sleep(forTimeInterval: 0.003)
+            }
+        }
     }
 
     private func readerLoop(_ gen: Int) {
         while true {
             let state: (go: Bool, full: Bool) = locked {
                 guard gen == generation, !eof else { return (false, false) }
-                let wantMore = pendingVideo.count < wantVideoFrames || (hasAudio && audioBuffered < wantAudioSeconds)
-                let tooMuch = pendingVideo.count >= maxVideoFrames || audioBuffered >= maxAudioSeconds
+                let wantMore: Bool
+                let tooMuch: Bool
+                if softwareDecode {
+                    // pakkerne er små: læs langt frem, så lyden har god margin
+                    wantMore = pendingPackets.count < 360 || (hasAudio && audioBuffered < 8)
+                    tooMuch = pendingPackets.count >= 2400 || audioBuffered >= maxAudioSeconds
+                } else {
+                    wantMore = pendingVideo.count < wantVideoFrames || (hasAudio && audioBuffered < wantAudioSeconds)
+                    tooMuch = pendingVideo.count >= maxVideoFrames || audioBuffered >= maxAudioSeconds
+                }
                 return (true, !wantMore || tooMuch)
             }
             if !state.go { return }
@@ -549,17 +628,13 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
                 kick(gen)
                 return
             }
-            if pkt.kind == 3 {
-                // afkodet billede (software): spring over hvis det allerede er for sent
-                if let sb = frameSample(h, pkt) {
-                    let wasEmpty: Bool = locked {
-                        guard gen == generation else { return false }
-                        let e = pendingVideo.isEmpty
-                        pendingVideo.append(sb)
-                        lastVideoPTS = max(lastVideoPTS, pkt.pts)
-                        return e
+            if pkt.kind == 1 && softwareDecode {
+                if let d = pkt.data, pkt.size > 0 {
+                    let copy = Data(bytes: d, count: Int(pkt.size))
+                    let key = pkt.keyframe != 0
+                    locked {
+                        if gen == generation { pendingPackets.append((copy, pkt.pts, key)) }
                     }
-                    if wasEmpty { kick(gen) }
                 }
             } else if pkt.kind == 1, let sb = makeVideoSample(pkt) {
                 let wasEmpty: Bool = locked {
@@ -582,6 +657,12 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
                 if wasEmpty { kick(gen) }
             }
         }
+    }
+
+    /// alt billede er leveret (kaldes med låsen taget)
+    private var videoFinishedLocked: Bool {
+        guard eof && pendingVideo.isEmpty else { return false }
+        return !softwareDecode || (decodeDone && pendingPackets.isEmpty)
     }
 
     /// bufferen fik data efter at have været tom: fodr med det samme
@@ -615,7 +696,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
             guard let sb = next else { break }
             displayLayer.enqueue(sb)
         }
-        if locked({ gen == generation && eof && pendingVideo.isEmpty }) {
+        if locked({ gen == generation && videoFinishedLocked }) {
             displayLayer.stopRequestingMediaData()
         }
     }

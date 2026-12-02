@@ -66,12 +66,23 @@ void pd_close(PDHandle *h);
 
 /// Afkod billedet med FFmpeg i stedet (når Macen ikke har hardware til formatet).
 /// threads = antal tråde (0 = automatisk). 0 = ok.
+/// pd_read giver stadig komprimerede videopakker; dem sender man selv videre
+/// med pd_decode_send / pd_decode_receive fra en separat afkode-tråd.
 int pd_enable_video_decode(PDHandle *h, int threads);
+
+/// Send en komprimeret pakke (data = NULL: filen er slut). 1 = ok, 0 = hent billeder først, <0 = fejl.
+int pd_decode_send(PDHandle *h, const uint8_t *data, int size, double pts, int keyframe);
+
+/// Hent et afkodet billede. 1 = billede (kind = PD_KIND_FRAME), 0 = intet endnu, <0 = afkoderen er tømt/fejl.
+int pd_decode_receive(PDHandle *h, PDPacket *out);
+
+/// Glem alt i afkoderen (efter spoling).
+void pd_decode_flush(PDHandle *h);
 
 /// Spring billeder over i afkoderen når den halter: 0 = ingen, 1 = ikke-reference-billeder.
 void pd_set_skip(PDHandle *h, int level);
 
-/// Kopiér seneste afkodede billede (PD_KIND_FRAME) til NV12 (8-bit, bi-planar). 0 = ok.
+/// Kopiér seneste afkodede billede (fra pd_decode_receive) til NV12 (8-bit, bi-planar). 0 = ok.
 int pd_frame_to_nv12(PDHandle *h, uint8_t *y, int ystride, uint8_t *uv, int uvstride, int width, int height);
 
 #ifdef __cplusplus

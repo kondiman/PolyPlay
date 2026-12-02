@@ -45,6 +45,8 @@ COMMON=(
   --enable-parser=h264,hevc,aac,aac_latm,ac3,dca,mlp,flac,opus,vorbis,mpegaudio
 )
 
+HOST="$(uname -m)"
+echo "▸ maskinen er $HOST"
 for ARCH in arm64 x86_64; do
   echo "▸ bygger ffmpeg til $ARCH"
   B="$WORK/build-$ARCH"
@@ -52,9 +54,13 @@ for ARCH in arm64 x86_64; do
   rm -rf "$B" "$P"
   mkdir -p "$B"
   cd "$B"
+  # byg normalt til maskinens egen chip, krydskompilér til den anden
   EXTRA=()
+  if [ "$ARCH" != "$HOST" ]; then
+    EXTRA+=(--enable-cross-compile --arch="$ARCH" --target-os=darwin)
+  fi
   if [ "$ARCH" = "x86_64" ]; then
-    EXTRA=(--enable-cross-compile --arch=x86_64 --target-os=darwin --disable-x86asm)
+    EXTRA+=(--disable-x86asm)   # kræver ikke nasm; ingen videodekodere alligevel
   fi
   "$WORK/ffmpeg-$VER/configure" \
     --prefix="$P" \

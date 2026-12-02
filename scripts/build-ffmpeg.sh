@@ -59,7 +59,7 @@ for ARCH in arm64 x86_64; do
   "$WORK/ffmpeg-$VER/configure" \
     --prefix="$P" \
     "${COMMON[@]}" \
-    "${EXTRA[@]}" \
+    ${EXTRA[@]+"${EXTRA[@]}"} \
     --cc="clang -arch $ARCH" \
     --extra-cflags="-mmacosx-version-min=12.0" \
     --extra-ldflags="-arch $ARCH -mmacosx-version-min=12.0" \

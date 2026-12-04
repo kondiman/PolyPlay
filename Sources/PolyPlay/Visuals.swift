@@ -119,17 +119,25 @@ final class VisualsController: ObservableObject {
 
 /// billedet fra motoren + kunstner · titel, småt i hjørnet
 struct VisualsScreen: View {
-    let engine: VisualsEngine
+    @ObservedObject var engine: VisualsEngine
     @ObservedObject var player: Player
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             VisualsLayerView(engine: engine)
-            Text(caption)
-                .font(Theme.font(12))
-                .foregroundColor(Color.white.opacity(0.45))
-                .padding(.leading, 36)
-                .padding(.bottom, 30)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(caption)
+                    .font(Theme.font(12))
+                    .foregroundColor(Color.white.opacity(0.45))
+                if !engine.label.isEmpty {
+                    Text(engine.label)
+                        .font(Theme.font(11))
+                        .foregroundColor(Color.white.opacity(0.28))
+                        .transition(.opacity)
+                }
+            }
+            .padding(.leading, 36)
+            .padding(.bottom, 30)
         }
         .background(Color.black)
         .contentShape(Rectangle())
@@ -168,7 +176,10 @@ struct VisualsLayerView: NSViewRepresentable {
 // MARK: - motoren
 
 @MainActor
-final class VisualsEngine {
+final class VisualsEngine: ObservableObject {
+    /// hvilket billede der bruges lige nu (fx "live · 1998"); tom = albummets cover
+    @Published private(set) var label = ""
+
     enum Scene: CaseIterable { case fog, spectral, blocks, breakup, shards }
 
     let size = CGSize(width: 1280, height: 720)
@@ -183,6 +194,11 @@ final class VisualsEngine {
     private var base: CIImage?
     private var soft: CIImage?
     private var prev: CIImage?
+
+    // billeder omkring albummet og nummeret (koncertfotos fra perioden, singler)
+    private var pool: [ArtistImage] = []
+    private var poolKey = ""
+    private var poolIdx = -1
 
     // analyse af musikken
     private var t: Double = 0
@@ -223,7 +239,9 @@ final class VisualsEngine {
     private func step() {
         guard let player, !layers.allObjects.isEmpty else { return }
         t += 1.0 / 30.0
-        prepareSource(player.artwork)
+        loadPool(player)
+        let chosen = (poolIdx >= 0 && poolIdx < pool.count) ? pool[poolIdx].image : player.artwork
+        prepareSource(chosen)
         guard let base, let soft else { return }
 
         // --- lyd -> tal
@@ -262,6 +280,11 @@ final class VisualsEngine {
             sceneStart = t
             sceneBeat = beat
             flash = intensity > 0.25 ? 1 : 0.6
+            // næste billede fra albummets univers; efter det sidste tilbage til coveret
+            if !pool.isEmpty {
+                poolIdx = poolIdx + 1 >= pool.count ? -1 : poolIdx + 1
+                label = poolIdx >= 0 ? pool[poolIdx].label : ""
+            }
         }
         flash = max(0, flash - 1.0 / 30.0 / 0.6)
 
@@ -326,6 +349,34 @@ final class VisualsEngine {
         CATransaction.setDisableActions(true)
         for l in layers.allObjects { l.contents = cg }
         CATransaction.commit()
+    }
+
+    private func loadPool(_ player: Player) {
+        let artist: String
+        var title = ""
+        var year = 0
+        if let t = player.current {
+            artist = t.artist
+            title = t.title
+            year = Int(t.year.prefix(4)) ?? 0
+        } else if let p = player.streamParts {
+            artist = p.artist
+            title = p.title
+        } else {
+            artist = ""
+        }
+        let key = CoverFetcher.normalize(artist) + "|\(year)|" + CoverFetcher.normalize(title)
+        guard key != poolKey else { return }
+        poolKey = key
+        pool = []
+        poolIdx = -1
+        label = ""
+        guard !artist.isEmpty else { return }
+        Task { [weak self] in
+            let imgs = await ArtistImages.shared.images(for: artist, title: title, year: year)
+            guard let self, self.poolKey == key else { return }
+            self.pool = imgs
+        }
     }
 
     private func pickScene(_ intensity: Double) -> Scene {

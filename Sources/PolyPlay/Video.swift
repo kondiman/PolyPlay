@@ -22,6 +22,10 @@ final class VideoController: ObservableObject {
     @Published private(set) var info = ""
     @Published private(set) var duration: Double = 0
     @Published private(set) var isFullscreen = false
+    /// tidslinjen i fuld skærm: vises når musen bevæger sig, skjules efter 2,5 s
+    @Published private(set) var fullscreenControlsVisible = true
+    private var mouseMonitor: Any?
+    private var lastMouseMove = Date()
 
     let clock = VideoClock()
 
@@ -155,6 +159,9 @@ final class VideoController: ObservableObject {
     func pause() {
         backend?.pause()
         isPlaying = false
+        if isFullscreen && !fullscreenControlsVisible {
+            withAnimation(.easeOut(duration: 0.2)) { fullscreenControlsVisible = true }
+        }
     }
 
     func togglePause() { isPlaying ? pause() : play() }
@@ -226,6 +233,7 @@ final class VideoController: ObservableObject {
         win.backgroundColor = .black
         win.isReleasedWhenClosed = false
         win.hasShadow = false
+        win.acceptsMouseMovedEvents = true
         isFullscreen = true
         win.contentView = NSHostingView(rootView: FullscreenVideoView(video: self, clock: clock))
         win.setFrame(screen.frame, display: true)
@@ -233,10 +241,21 @@ final class VideoController: ObservableObject {
         win.makeKeyAndOrderFront(nil)
         fullscreenWindow = win
 
-        // skjul musen når den står stille
-        let ct = Timer(timeInterval: 2.5, repeats: true) { [weak self] _ in
+        // vis tidslinjen ved musebevægelse
+        fullscreenControlsVisible = true
+        lastMouseMove = Date()
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown]) { [weak self] e in
+            MainActor.assumeIsolated { self?.mouseMoved() }
+            return e
+        }
+        // skjul tidslinje og mus når musen har stået stille i 2,5 s (ikke under pause)
+        let ct = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.isFullscreen, self.isPlaying else { return }
+                guard Date().timeIntervalSince(self.lastMouseMove) >= 2.5 else { return }
+                if self.fullscreenControlsVisible {
+                    withAnimation(.easeOut(duration: 0.3)) { self.fullscreenControlsVisible = false }
+                }
                 NSCursor.setHiddenUntilMouseMoves(true)
             }
         }
@@ -244,10 +263,20 @@ final class VideoController: ObservableObject {
         cursorTimer = ct
     }
 
+    private func mouseMoved() {
+        lastMouseMove = Date()
+        if isFullscreen && !fullscreenControlsVisible {
+            withAnimation(.easeOut(duration: 0.2)) { fullscreenControlsVisible = true }
+        }
+    }
+
     func exitFullscreen() {
         guard let win = fullscreenWindow else { return }
         cursorTimer?.invalidate()
         cursorTimer = nil
+        if let m = mouseMonitor { NSEvent.removeMonitor(m) }
+        mouseMonitor = nil
+        fullscreenControlsVisible = true
         NSCursor.setHiddenUntilMouseMoves(false)
         NSApp.presentationOptions = []
         isFullscreen = false
@@ -359,14 +388,16 @@ struct ClockSubtitle: View {
     @ObservedObject var clock: VideoClock
     var hidden: Bool = false
     var fontSize: CGFloat
+    var lift: CGFloat = 0
     var body: some View {
-        SubtitleOverlay(text: hidden ? "" : clock.subtitle, fontSize: fontSize)
+        SubtitleOverlay(text: hidden ? "" : clock.subtitle, fontSize: fontSize, lift: lift)
     }
 }
 
 struct SubtitleOverlay: View {
     var text: String
     var fontSize: CGFloat
+    var lift: CGFloat = 0
 
     var body: some View {
         VStack {
@@ -379,7 +410,7 @@ struct SubtitleOverlay: View {
                     .shadow(color: .black, radius: 1.5, x: 0, y: 0)
                     .shadow(color: .black.opacity(0.9), radius: 3, x: 0, y: 1)
                     .padding(.horizontal, fontSize * 2)
-                    .padding(.bottom, fontSize * 1.2)
+                    .padding(.bottom, fontSize * 1.2 + lift)
             }
         }
         .allowsHitTesting(false)
@@ -502,8 +533,33 @@ struct FullscreenVideoView: View {
             ZStack {
                 Color.black
                 VideoSurface(video: video, fullscreen: true)
-                ClockSubtitle(clock: clock, fontSize: max(20, geo.size.height * 0.038))
+                ClockSubtitle(clock: clock, fontSize: max(20, geo.size.height * 0.038),
+                              lift: video.fullscreenControlsVisible ? 90 : 0)
+                    .animation(.easeOut(duration: 0.25), value: video.fullscreenControlsVisible)
+                if video.fullscreenControlsVisible {
+                    VStack(spacing: 10) {
+                        Spacer()
+                        HStack {
+                            Text(video.title)
+                                .font(Theme.font(13, .medium))
+                                .foregroundColor(Color(hex: 0xe6e8e3))
+                                .lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 16)
+                            Text(video.info)
+                                .font(Theme.font(11))
+                                .foregroundColor(Color(hex: 0xb9bcb7))
+                                .fixedSize()
+                        }
+                        .shadow(color: .black.opacity(0.8), radius: 2)
+                        VideoTimeBar(video: video, clock: clock)
+                            .shadow(color: .black.opacity(0.5), radius: 8, y: 2)
+                    }
+                    .frame(maxWidth: min(980, geo.size.width - 80))
+                    .padding(.bottom, 44)
+                    .transition(.opacity)
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { video.exitFullscreen() }
         }

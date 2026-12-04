@@ -100,27 +100,50 @@ final class Browser: ObservableObject {
             if e.keyCode == 53 { w.makeFirstResponder(nil); return true }
             return false
         }
-        if e.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return false }
+        let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])
+        let cmdOnly = mods == [.command]
 
-        // filmtilstand: mellemrum = pause, ← → spol, esc = ud af fuld skærm, f = fuld skærm
-        if let v = video, v.isActive {
+        // ⌘ + piletaster: bevæg dig i albumkataloget (musik)
+        if cmdOnly, !(video?.isActive ?? false) {
             switch e.keyCode {
-            case 49: v.togglePause(); return true
-            case 123: v.skip(-10); return true
-            case 124: v.skip(30); return true
-            case 53: v.exitFullscreen(); return true
-            case 36, 76: v.toggleFullscreen(); return true
-            default:
-                if e.charactersIgnoringModifiers?.lowercased() == "f" { v.toggleFullscreen(); return true }
-                return false
+            case 125: move(1); return true                                                          // ⌘↓
+            case 126: move(-1); return true                                                         // ⌘↑
+            case 123: goTo(Column(rawValue: max(0, column.rawValue - 1)) ?? .artists); return true   // ⌘←
+            case 124: goTo(Column(rawValue: min(2, column.rawValue + 1)) ?? .tracks); return true    // ⌘→
+            default: break
             }
         }
 
+        // ⌘F: fuld skærm (film)
+        if cmdOnly, e.charactersIgnoringModifiers?.lowercased() == "f", let v = video, v.isActive {
+            v.toggleFullscreen()
+            return true
+        }
+
+        // øvrige ⌘/ctrl/alt-genveje tilhører menuerne (⌘W, ⌘Q …)
+        if !mods.subtracting(.shift).isEmpty { return false }
+
+        // filmtilstand: mellemrum = pause, ← → spol, esc = ud af fuld skærm, return = fuld skærm
+        if let v = video, v.isActive {
+            switch e.keyCode {
+            case 49: v.togglePause(); return true
+            case 123: seekKey(e, -1) { v.skip($0) }; return true
+            case 124: seekKey(e, 1) { v.skip($0) }; return true
+            case 53: v.exitFullscreen(); return true
+            case 36, 76: v.toggleFullscreen(); return true
+            default: return false
+            }
+        }
+
+        // musik: ← → spoler i nummeret (5 s, hold nede: 10 s ad gangen)
+        if e.keyCode == 123 || e.keyCode == 124 {
+            if let p = player { seekKey(e, e.keyCode == 123 ? -1 : 1) { p.skip($0) } }
+            return true
+        }
+
         switch e.keyCode {
-        case 125: move(1); return true            // pil ned
-        case 126: move(-1); return true           // pil op
-        case 123: goTo(Column(rawValue: max(0, column.rawValue - 1)) ?? .artists); return true   // pil venstre
-        case 124: goTo(Column(rawValue: min(2, column.rawValue + 1)) ?? .tracks); return true    // pil højre
+        case 125: move(1); return true            // ↓ (også uden ⌘ – ingen konflikt)
+        case 126: move(-1); return true           // ↑
         case 36, 76: activate(); return true      // return / enter
         case 49: player?.togglePlayPause(); return true   // mellemrum
         default: break
@@ -143,6 +166,20 @@ final class Browser: ObservableObject {
         case .artists: return artists.map { ($0.name.lowercased(), AnyHashable($0.id)) }
         case .albums: return albums.map { ($0.name.lowercased(), AnyHashable($0.id)) }
         case .tracks: return tracks.map { ($0.title.lowercased(), AnyHashable($0.id)) }
+        }
+    }
+
+    /// Et tryk: 5 sek. Holdes tasten nede: 10 sek ad gangen, ca. 6 gange i sekundet.
+    private var lastSeekRepeat = Date.distantPast
+    private func seekKey(_ e: NSEvent, _ dir: Double, _ apply: (Double) -> Void) {
+        let now = Date()
+        if e.isARepeat {
+            guard now.timeIntervalSince(lastSeekRepeat) >= 0.16 else { return }
+            lastSeekRepeat = now
+            apply(dir * 10)
+        } else {
+            lastSeekRepeat = now
+            apply(dir * 5)
         }
     }
 

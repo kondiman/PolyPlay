@@ -395,6 +395,12 @@ final class Player: NSObject, ObservableObject {
         load(queue[index], autoplay: state != .stopped)
     }
 
+    /// spol relativt (sekunder) – kun lokale filer
+    func skip(_ seconds: Double) {
+        guard duration > 0, !isLive, hasSomething else { return }
+        seek(toFraction: (position + seconds) / duration)
+    }
+
     func seek(toFraction f: Double) {
         guard duration > 0, !isLive else { return }
         let target = max(0, min(1, f)) * duration

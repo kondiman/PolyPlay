@@ -12,8 +12,9 @@ En lille, enkel musikafspiller til macOS. Peg den på din musikmappe, browse kun
 - Kan Macen afkode filen i hardware, gør den det. Ellers (fx 10-bit HEVC på Intel-Macs før 2017) afkoder FFmpeg på alle kerner, og billeder springes over hvis den kommer bagud, så lyden altid kører rent. Infobjælken viser "hardware" eller "software (alle kerner)".
 - Lyd i mkv: AAC, AC-3, E-AC-3, DTS, TrueHD, FLAC, Opus m.fl. (via et lille FFmpeg-udsnit, LGPL).
 - Undertekster: læg `film.srt` (eller `film.da.srt`) i samme mappe som `film.mkv`, så vises de automatisk.
-- Dobbeltklik på billedet = fuld skærm. Esc eller dobbeltklik = tilbage.
-- Mellemrum = pause · ← / → = 10 s tilbage / 30 s frem · stop = luk filmen.
+- Dobbeltklik på billedet eller ⌘F = fuld skærm. Esc eller dobbeltklik = tilbage.
+- Mellemrum = pause · ← / → = 5 s (hold nede: 10 s ad gangen) · stop = luk filmen.
+- I fuld skærm: bevæg musen for at se tidslinjen; den forsvinder igen efter 2,5 s.
 
 ## Byg via GitHub
 
@@ -39,8 +40,10 @@ Appen er ikke signeret med et Apple-udviklercertifikat, så macOS siger måske, 
 | klik | markér kunstner / album / nummer |
 | dobbeltklik | spil album eller nummer |
 | skriv bogstaver | hop i den aktive kolonne (fx "po" → portishead) |
-| ↑ ↓ | flyt markering · ← → skift kolonne |
+| ⌘ + ↑ ↓ ← → | bevæg dig i kataloget: ↑ ↓ flyt markering · ← → skift kolonne (↑ ↓ virker også uden ⌘) |
 | return | spil det markerede · mellemrum = afspil/pause |
+| ← / → | spol i nummeret: 5 s (hold nede: 10 s ad gangen) |
+| ◀◀ ▶❚❚ ▶▶ (F7–F9) | Apple-tastaturets medietaster: forrige / afspil-pause / næste (film: ±10 s) |
 | **volume** / **balance** | træk op/ned (eller til siden). Dobbeltklik på balance = midten |
 | **bland** / **gentag** | tilfældig rækkefølge / start forfra |
 | favoritstreams | klik for at spille. Indsæt et link (`https://…`, også `.pls`/`.m3u`) og tryk **+ tilføj**. Skriv evt. et navn foran linket: `dr p6 https://…`. Højreklik for at omdøbe eller slette |

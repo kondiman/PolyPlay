@@ -73,6 +73,7 @@ struct ContentView: View {
             browser.player = player
             browser.video = video
             video.attach(player: player)
+            NowPlaying.shared.attach(player: player, video: video, browser: browser)
             browser.ensureSelection()
             browser.installKeyMonitor()
             DispatchQueue.main.async { AppDelegate.lockWindows() }
@@ -118,7 +119,7 @@ struct ContentView: View {
         let v = video.isActive
         let w = Self.keyWidth
         return HStack(alignment: .top, spacing: 12) {
-            // i filmtilstand: forrige/næste spoler 10 s tilbage / 30 s frem
+            // i filmtilstand: forrige/næste spoler 10 s
             BraunKey(symbol: "backward.end.fill", label: v ? "−10 s" : "forrige", width: w) {
                 v ? video.skip(-10) : player.previous()
             }
@@ -134,8 +135,8 @@ struct ContentView: View {
             BraunKey(symbol: "stop.fill", label: "stop", width: w) {
                 v ? video.close() : player.stop()
             }
-            BraunKey(symbol: "forward.end.fill", label: v ? "+30 s" : "næste", width: w) {
-                v ? video.skip(30) : player.next()
+            BraunKey(symbol: "forward.end.fill", label: v ? "+10 s" : "næste", width: w) {
+                v ? video.skip(10) : player.next()
             }
 
             VLine().frame(height: 58).padding(.top, -4)

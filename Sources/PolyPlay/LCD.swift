@@ -134,8 +134,9 @@ struct LCDGrid {
 
     /// dobbelt størrelse (tæller og titel): fylder to linjer, to felter pr. tegn
     static func addBigText(_ p: inout LCDDots, _ s: String, col: Int, row: Int) {
-        let pitch: CGFloat = 4, size: CGFloat = 3.36
-        let ox0 = x(col), oy = y(row) + 2.2
+        let pitch = bigPitch, size = bigDot
+        // de store tegn ligger på blokkens eget gitter (4 px), så de flugter med blokkens prikker
+        let ox0 = x(0) + ((x(col) - x(0)) / pitch).rounded() * pitch, oy = y(row) + 2.2
         for (i, ch) in s.enumerated() {
             guard let g = LCDFont.glyphs[ch] else { continue }
             for ry in 0..<7 {
@@ -149,14 +150,18 @@ struct LCDGrid {
         }
     }
 
-    /// tændt blok bag tæller og titel (som markeringen på mpc1000); teksten skæres ud i baggrundsfarven
+    static let bigPitch: CGFloat = 4
+    static let bigDot: CGFloat = 3.36
+
+    /// tændt blok bag tæller og titel (som markeringen på mpc1000). Den har samme opløsning som
+    /// de store tegn, så den inverterede tekst er præcis de prikker, der mangler i blokken.
     static func addBlock(_ p: inout LCDDots) {
-        let x0 = x(0) - 4 * dot, y0 = y(0) - 2 * dot
-        let x1 = x(44), y1 = y(2) + dot
-        let nx = Int(((x1 - x0) / dot).rounded()), ny = Int(((y1 - y0) / dot).rounded())
-        for j in 0...ny {
-            for i in 0...nx {
-                p.addRect(CGRect(x: x0 + CGFloat(i) * dot, y: y0 + CGFloat(j) * dot, width: dotSize, height: dotSize))
+        let ox = x(0), oy = y(0) + 2.2
+        let cols = Int(((x(44) - ox) / bigPitch).rounded(.down))
+        for j in -1...7 {
+            for i in -1..<cols {
+                p.addRect(CGRect(x: ox + CGFloat(i) * bigPitch, y: oy + CGFloat(j) * bigPitch,
+                                 width: bigDot, height: bigDot))
             }
         }
     }
@@ -173,19 +178,18 @@ struct LCDGrid {
 // MARK: - farver: de udskiftnings-lcd'er folk sætter i deres gamle akai'er
 
 enum LCDPalette: String, CaseIterable {
-    case green, red, blue, white, arctic, yellow, oled, navy
+    case green, red, blue, white, arctic, yellow, oled
 
     /// baggrund, tændte prikker, slukkede prikker, glød
     var colors: (bg: UInt32, on: UInt32, ghost: UInt32, glow: Double) {
         switch self {
-        case .green:  return (0x08100a, 0xa6f06c, 0x0e1810, 0.45)   // grøn på sort
+        case .green:  return (0x0a0d05, 0xcbec3c, 0x151b09, 0.45)   // gulgrøn (som mpc1000) på sort
+        case .yellow: return (0xcde82c, 0x1d2a0a, 0xbcd626, 0.00)   // mpc1000: mørk skrift på gulgrøn
         case .red:    return (0x0d0605, 0xff4636, 0x1b0b09, 0.50)   // rød på sort
-        case .blue:   return (0x1d3bd0, 0xeef3ff, 0x2a4ae0, 0.25)   // hvid på blå (mpc60 mk2 / 3000)
+        case .blue:   return (0x232c78, 0xc0ccff, 0x2e3889, 0.30)   // lyseblå på dybblå (mpc1000 / mpc60 mk2 / 3000)
         case .white:  return (0x060707, 0xf2f4f3, 0x131515, 0.35)   // hvid på sort
         case .arctic: return (0xdfe4e3, 0x16191b, 0xcfd5d4, 0.00)   // sort på hvid
-        case .yellow: return (0xcde82c, 0x1d2a0a, 0xbcd626, 0.00)   // mpc1000: mørk skrift på gulgrøn
         case .oled:   return (0x020504, 0x43ecc4, 0x07110f, 0.50)   // mpc500: turkis oled på sort
-        case .navy:   return (0x0b0f2c, 0xc9d3ff, 0x161c42, 0.35)   // mpc1000 sort: lyseblå på mørk blå
         }
     }
 

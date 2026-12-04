@@ -222,13 +222,12 @@ struct ContrastKnob: View {
     private func name(_ p: LCDPalette) -> String {
         switch p {
         case .green: return "green"
+        case .yellow: return "yellow (mpc1000)"
         case .red: return "red"
         case .blue: return "blue"
         case .white: return "white on black"
         case .arctic: return "black on white"
-        case .yellow: return "yellow (mpc1000)"
         case .oled: return "oled (mpc500)"
-        case .navy: return "navy (mpc1000)"
         }
     }
 }

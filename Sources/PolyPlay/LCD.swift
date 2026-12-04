@@ -437,7 +437,9 @@ struct MPCDisplayView: View {
         }
         .frame(width: 150, height: 150)
         .offset(x: -1, y: -1)
-        .accessibilityLabel("cover")
+        .contentShape(Rectangle())
+        .onTapGesture { VisualsController.shared.startManual() }
+        .accessibilityLabel("cover · click for visuals")
     }
 }
 

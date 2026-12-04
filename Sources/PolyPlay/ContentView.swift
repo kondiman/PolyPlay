@@ -10,6 +10,7 @@ struct ContentView: View {
     @ObservedObject var browser: Browser
     /// classic (grønt display med eq) eller mpc (lcd) – vælges i menuen display
     @AppStorage("displayStyle") private var displayStyle = DisplayStyle.classic.rawValue
+    @ObservedObject private var visuals = VisualsController.shared
 
     /// displayets bredde, og højden når en film vises (filmens format, højst 16:9)
     private let displayWidth: CGFloat = PolyPlayApp.size.width - 56
@@ -74,12 +75,23 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.front.ignoresSafeArea())
         .foregroundColor(Theme.text)
+        // visuals overtager vinduet (efter 2 min uden aktivitet, eller klik på coveret)
+        .overlay(
+            Group {
+                if visuals.mode == .window {
+                    VisualsScreen(engine: visuals.engine, player: player)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                }
+            }
+        )
         .onAppear {
             browser.library = library
             browser.player = player
             browser.video = video
             video.attach(player: player)
             NowPlaying.shared.attach(player: player, video: video, browser: browser)
+            VisualsController.shared.attach(player: player, video: video)
             browser.ensureSelection()
             browser.installKeyMonitor()
             DispatchQueue.main.async { AppDelegate.lockWindows() }

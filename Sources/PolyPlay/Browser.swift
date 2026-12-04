@@ -94,6 +94,11 @@ final class Browser: ObservableObject {
     }
 
     private func handle(_ e: NSEvent) -> Bool {
+        // visuals kører: første tast lukker dem bare (og gør ikke andet)
+        if VisualsController.shared.mode != .off {
+            VisualsController.shared.stop()
+            return true
+        }
         // skriver man i et tekstfelt (fx streamlink), skal tasterne derhen
         if let w = NSApp.keyWindow, w.firstResponder is NSText {
             // esc i feltet: tilbage til listerne

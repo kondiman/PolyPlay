@@ -67,3 +67,14 @@ Med Xcode eller Command Line Tools installeret:
 bash scripts/bundle.sh
 open "build/PolyPlay.app"
 ```
+
+## Visuals
+
+Abstrakte, dæmpede visuals ud fra coveret, koblet til musikken (Core Image på grafikkortet):
+
+- **starter af sig selv** når musikken spiller og Mac'en ikke er rørt: efter **2 min** i playerens vindue, efter **5 min** i fuld skærm. **Klik på coveret** starter dem med det samme.
+- **stopper** ved enhver tast, klik eller musebevægelse.
+- **kobling til lyden:** stortrommen findes af bassen (dobbelteksponering, pixels på 4-slaget); mellemtonerne giver flydende bølger; diskanten giver korn; tempo og energi vælger scener.
+- **scener** (skifter hver anden takt, med farve-flash og blur): tåge med ekko · spektrallinjer (en søjle pr. frekvensbånd, coveret ses gennem linjerne over et mørkt, vredet ekko) · blokke der bytter plads · linjer der brækker op · billedet vredet i stumper.
+- **mood:** rolig/ambient musik giver mest tåge og spektrallinjer med lange spor; hård og hurtig musik giver brud, stumper og pixels. Mørk klang giver dybere rød i flashene.
+

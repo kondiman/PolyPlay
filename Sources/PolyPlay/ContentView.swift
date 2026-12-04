@@ -8,6 +8,8 @@ struct ContentView: View {
     @EnvironmentObject var streams: StreamStore
     @EnvironmentObject var video: VideoController
     @ObservedObject var browser: Browser
+    /// classic (grønt display med eq) eller mpc (lcd) – vælges i menuen display
+    @AppStorage("displayStyle") private var displayStyle = DisplayStyle.classic.rawValue
 
     /// displayets bredde, og højden når en film vises (filmens format, højst 16:9)
     private let displayWidth: CGFloat = PolyPlayApp.size.width - 56
@@ -30,7 +32,11 @@ struct ContentView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 14) {
                         SectionTitle(text: "player")
-                        DisplayView(meter: player.meter)
+                        if displayStyle == DisplayStyle.mpc.rawValue {
+                            MPCDisplayView(meter: player.meter)
+                        } else {
+                            ClassicDisplayView(meter: player.meter)
+                        }
                     }
                     .transition(.opacity)
                 }
@@ -124,7 +130,10 @@ struct ContentView: View {
             KeyBank(items: [
                 ConsoleKeyItem(symbol: "eject.fill", label: "open") { video.openPanel() }
             ])
-            Spacer().frame(width: counterX - openBankWidth)
+            // lille kontrastknap (som på akai s1000) – kun til mpc-displayet.
+            // gemt finesse: ⌘-klik eller højreklik skifter lcd-farven
+            ContrastKnob(visible: displayStyle == DisplayStyle.mpc.rawValue && !v)
+                .frame(width: counterX - openBankWidth)
             KeyBank(items: [
                 ConsoleKeyItem(symbol: "backward.end.fill", label: v ? "−10 s" : "prev") {
                     v ? video.skip(-10) : player.previous()
@@ -178,7 +187,55 @@ struct ContentView: View {
     }
 }
 
-// MARK: - display: se LCD.swift
+// MARK: - kontrastknap til mpc-displayet
+
+struct ContrastKnob: View {
+    var visible: Bool
+    @AppStorage("lcdContrast") private var contrast = 0.6
+    @AppStorage("lcdColor") private var lcdColor = LCDPalette.green.rawValue
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Knob(value: $contrast, radius: 14, label: "contrast", bigScale: false, detent: 0.6)
+                .frame(width: 80, height: 56)
+                .simultaneousGesture(TapGesture().onEnded {
+                    if NSEvent.modifierFlags.contains(.command) { nextColor() }
+                })
+                .contextMenu {
+                    ForEach(LCDPalette.allCases, id: \.self) { p in
+                        Button((p.rawValue == lcdColor ? "✓ " : "   ") + name(p)) { lcdColor = p.rawValue }
+                    }
+                }
+            Text("contrast")
+                .font(Theme.font(11))
+                .foregroundColor(Theme.text)
+                .fixedSize()
+        }
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+    }
+
+    private func nextColor() {
+        lcdColor = (LCDPalette(rawValue: lcdColor) ?? .green).next.rawValue
+    }
+
+    private func name(_ p: LCDPalette) -> String {
+        switch p {
+        case .green: return "green"
+        case .red: return "red"
+        case .blue: return "blue"
+        case .white: return "white on black"
+        case .arctic: return "black on white"
+        case .orange: return "orange"
+        }
+    }
+}
+
+// MARK: - display: DisplayClassic.swift (classic) og LCD.swift (mpc)
+
+enum DisplayStyle: String {
+    case classic, mpc
+}
 
 // MARK: - bibliotek
 

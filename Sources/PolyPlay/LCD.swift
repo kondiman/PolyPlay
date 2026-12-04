@@ -135,35 +135,100 @@ struct LCDGrid {
     }
 }
 
-// MARK: - displayet
+// MARK: - farver: de udskiftnings-lcd'er folk sætter i deres gamle akai'er
 
-struct DisplayView: View {
+enum LCDPalette: String, CaseIterable {
+    case green, red, blue, white, arctic, orange
+
+    /// baggrund, tændte prikker, slukkede prikker, glød
+    var colors: (bg: UInt32, on: UInt32, ghost: UInt32, glow: Double) {
+        switch self {
+        case .green:  return (0x08100a, 0xa6f06c, 0x0e1810, 0.45)   // grøn på sort
+        case .red:    return (0x0d0605, 0xff4636, 0x1b0b09, 0.50)   // rød på sort
+        case .blue:   return (0x1d3bd0, 0xeef3ff, 0x2a4ae0, 0.25)   // hvid på blå (mpc60 mk2 / 3000)
+        case .white:  return (0x060707, 0xf2f4f3, 0x131515, 0.35)   // hvid på sort
+        case .arctic: return (0xdfe4e3, 0x16191b, 0xcfd5d4, 0.00)   // sort på hvid
+        case .orange: return (0x0d0803, 0xff9a26, 0x1c1206, 0.50)   // orange på sort
+        }
+    }
+
+    var next: LCDPalette {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+}
+
+/// de færdige farver efter kontrastknappen (som på akai s1000)
+struct LCDColors: Equatable {
+    var bg: Color, on: Color, ghost: Color, glow: Double
+
+    init(_ palette: LCDPalette, contrast: Double) {
+        let c = palette.colors
+        let k = max(0, min(1, contrast))
+        // under midten: baggrunden løftes mod skriften, og skriften svækkes
+        let lift = max(0, 0.6 - k) * 0.45
+        var bg = Self.mix(c.bg, c.on, lift)
+        var ghost = Self.mix(c.ghost, c.on, lift * 1.1)
+        let on = Self.mix(bg, c.on, 0.45 + 0.55 * min(1, k / 0.6))
+        // over midten: baggrund og slukkede prikker synker mod sort
+        let deep = max(0, k - 0.6) * 1.4
+        bg = Self.mix(bg, 0x000000, deep)
+        ghost = Self.mix(ghost, bg, deep * 0.6)
+        self.bg = Color(hex: bg)
+        self.on = Color(hex: on)
+        self.ghost = Color(hex: ghost)
+        self.glow = c.glow * min(1, k / 0.6)
+    }
+
+    private static func mix(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
+        let t = max(0, min(1, t))
+        func ch(_ v: UInt32, _ s: UInt32) -> Double { Double((v >> s) & 0xff) }
+        var out: UInt32 = 0
+        for s in [16, 8, 0] as [UInt32] {
+            let v = ch(a, s) + (ch(b, s) - ch(a, s)) * t
+            out |= UInt32(max(0, min(255, v.rounded()))) << s
+        }
+        return out
+    }
+}
+
+// MARK: - mpc-displayet (kun visuelt: ingen eq her)
+
+struct MPCDisplayView: View {
     @EnvironmentObject var player: Player
     @ObservedObject var meter: Meter
-    @ObservedObject var eq = EQSettings.shared
+    @AppStorage("lcdColor") private var lcdColor = LCDPalette.green.rawValue
+    @AppStorage("lcdContrast") private var lcdContrast = 0.6
 
     static let width: CGFloat = PolyPlayApp.size.width - 56
     static let height: CGFloat = 180
 
-    static let on = Color(hex: 0xa6f06c)
-    static let ghost = Color(hex: 0x0e1810)
-    static let bg = Color(hex: 0x08100a)
+    private var colors: LCDColors {
+        LCDColors(LCDPalette(rawValue: lcdColor) ?? .green, contrast: lcdContrast)
+    }
 
     // sektionerne (kolonner)
-    private let leftCol = 0, infoCol = 16, rightCol = 45
-    private let eqCols = 16          // ét bånd pr. felt: kolonne 45...60
-    private let eqRows = 6           // linje 0-5; neutral = tre felter op
+    static let leftCol = 0, infoCol = 16, rightCol = 45
+    static let vuBlocks = 14
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 4).fill(Self.bg)
+            RoundedRectangle(cornerRadius: 4).fill(colors.bg)
             // svagt skær i glasset
             RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.025))
                 .frame(height: Self.height * 0.42)
             cover.offset(x: 16, y: 16)
-            GhostGrid()
-            litLayer
-            hitAreas
+            GhostGrid(color: colors.ghost).equatable()
+            // faste tekster: tegnes kun om når de ændrer sig
+            LCDTextLayer(lines: staticLines, colors: colors).equatable()
+            // hurtige værdier: tæller, tid, vu og track-bar – kun når et tegn/en blok/en prik skifter
+            LCDLiveLayer(counter: LCDFont.fit(formatTime(meter.position), 7),
+                         time: LCDFont.fit(timeText, 14),
+                         vuL: vuCount(SpectrumAnalyzer.bands),
+                         vuR: vuCount(SpectrumAnalyzer.bands + 1),
+                         progressDots: progressDots,
+                         colors: colors).equatable()
+            seekArea
         }
         .frame(width: Self.width, height: Self.height, alignment: .topLeading)
         .clipShape(RoundedRectangle(cornerRadius: 4))
@@ -171,135 +236,31 @@ struct DisplayView: View {
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(hex: 0x9a9c99), lineWidth: 1))
     }
 
-    // MARK: tændte prikker
+    // MARK: indhold
 
-    private var litLayer: some View {
-        let path = litPath()
-        return Canvas { ctx, _ in
-            ctx.drawLayer { l in
-                l.addFilter(.blur(radius: 1.6))
-                l.opacity = 0.45
-                l.fill(path, with: .color(Self.on))
-            }
-            ctx.fill(path, with: .color(Self.on))
-        }
-        .allowsHitTesting(false)
+    private var staticLines: [LCDLine] {
+        [
+            LCDLine(col: Self.infoCol, row: 0, text: LCDFont.fit(titleText.uppercased(), 12), big: true),
+            LCDLine(col: Self.leftCol, row: 4, text: LCDFont.fit(trackText, 14)),
+            LCDLine(col: Self.infoCol, row: 3, text: LCDFont.fit(artistText, 28)),
+            LCDLine(col: Self.infoCol, row: 4, text: LCDFont.fit(albumText, 28)),
+            LCDLine(col: Self.infoCol, row: 5, text: LCDFont.fit(player.nextText, 28)),
+            LCDLine(col: Self.rightCol, row: 3, text: LCDFont.fit(formatLines.0, 19)),
+            LCDLine(col: Self.rightCol, row: 4, text: LCDFont.fit(formatLines.1, 19)),
+            LCDLine(col: Self.rightCol, row: 5, text: LCDFont.fit(formatLines.2, 19)),
+        ]
     }
 
-    private func litPath() -> Path {
-        var p = Path()
-        // linje 0-1: tæller og titel i dobbelt størrelse
-        LCDGrid.addBigText(&p, LCDFont.fit(formatTime(meter.position), 7), col: leftCol, row: 0)
-        LCDGrid.addBigText(&p, LCDFont.fit(titleText.uppercased(), 12), col: infoCol, row: 0)
-
-        // venstre: tid/resttid, track
-        LCDGrid.addText(&p, LCDFont.fit(timeText, 14), col: leftCol, row: 3)
-        LCDGrid.addText(&p, LCDFont.fit(trackText, 14), col: leftCol, row: 4)
-
-        // midten: kunstner, album, næste
-        LCDGrid.addText(&p, LCDFont.fit(artistText, 28), col: infoCol, row: 3)
-        LCDGrid.addText(&p, LCDFont.fit(albumText, 28), col: infoCol, row: 4)
-        LCDGrid.addText(&p, LCDFont.fit(player.nextText, 28), col: infoCol, row: 5)
-
-        // højre: vu eller eq
-        if eq.showEQ {
-            addEQ(&p)
-            LCDGrid.addText(&p, "VU", col: rightCol, row: 6)
-            LCDGrid.addText(&p, "flat", col: rightCol + eqCols - 4, row: 6)
-        } else {
-            addVU(&p)
-            LCDGrid.addText(&p, LCDFont.fit(formatLine1, 19), col: rightCol, row: 3)
-            LCDGrid.addText(&p, LCDFont.fit(formatLine2, 19), col: rightCol, row: 4)
-            LCDGrid.addText(&p, "EQ", col: rightCol, row: 5)
-        }
-
-        // linje 7: track-bar, prikkerne tændes felt for felt (mellemrummene forbliver mørke)
-        let total = LCDGrid.cols * 5
-        let lit = Int(Double(total) * progress)
-        if lit > 0 {
-            for k in 0..<lit {
-                let col = k / 5, rx = k % 5
-                for ry in 5...6 {
-                    p.addRect(CGRect(x: LCDGrid.x(col) + CGFloat(rx) * LCDGrid.dot,
-                                     y: LCDGrid.y(7) + CGFloat(ry) * LCDGrid.dot,
-                                     width: LCDGrid.dotSize, height: LCDGrid.dotSize))
-                }
-            }
-        }
-        return p
-    }
-
-    /// L/R: 14 blokke pr. kanal
-    private func addVU(_ p: inout Path) {
-        let n = eqCols - 2
+    private func vuCount(_ i: Int) -> Int {
         let s = meter.spectrum
-        let l = s.count >= SpectrumAnalyzer.outputs ? s[SpectrumAnalyzer.bands] : 0
-        let r = s.count >= SpectrumAnalyzer.outputs ? s[SpectrumAnalyzer.bands + 1] : 0
-        for (row, v) in [(0, l), (1, r)] {
-            let k = Int((Float(n) * v).rounded())
-            let bar = (row == 0 ? "L " : "R ") + String(repeating: LCDFont.block, count: max(0, min(n, k)))
-            LCDGrid.addText(&p, bar, col: rightCol, row: row)
-        }
+        guard s.count > i, player.state == .playing else { return 0 }
+        return max(0, min(Self.vuBlocks, Int((Float(Self.vuBlocks) * s[i]).rounded())))
     }
 
-    /// 16 søjler fra underkanten af linje 5; 0 dB = halvvejs (tre felter)
-    private func addEQ(_ p: inout Path) {
-        let total = eqRows * 7
-        let zero = total / 2
-        for (b, g) in eq.gains.prefix(eqCols).enumerated() {
-            let n = max(1, min(total, zero + Int((g / EQSettings.range * Float(zero)).rounded())))
-            for i in (total - n)..<total {
-                LCDGrid.addDotRow(&p, col: rightCol + b, row: i / 7, ry: i % 7)
-            }
-        }
-    }
-
-    // MARK: klik og træk
-
-    private var hitAreas: some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear
-            if eq.showEQ {
-                eqDragArea
-                tapCell(col: rightCol, row: 6, width: 2) { eq.showEQ = false }
-                    .accessibilityLabel("show vu meter")
-                tapCell(col: rightCol + eqCols - 4, row: 6, width: 4) { eq.flat() }
-                    .accessibilityLabel("flat eq")
-            } else {
-                tapCell(col: rightCol, row: 5, width: 2) { eq.showEQ = true }
-                    .accessibilityLabel("show equalizer")
-            }
-            seekArea
-        }
-    }
-
-    private func tapCell(col: Int, row: Int, width: Int, action: @escaping () -> Void) -> some View {
-        Rectangle().fill(Color.white.opacity(0.001))
-            .frame(width: CGFloat(width) * LCDGrid.cell + 6, height: LCDGrid.line + 4)
-            .offset(x: LCDGrid.x(col) - 3, y: LCDGrid.y(row) - 2)
-            .onTapGesture(perform: action)
-    }
-
-    /// træk i søjlerne: båndet under markøren sættes efter højden
-    private var eqDragArea: some View {
-        let w = CGFloat(eqCols) * LCDGrid.cell
-        let top = LCDGrid.y(0)
-        let h = CGFloat(eqRows) * LCDGrid.line
-        return Rectangle().fill(Color.white.opacity(0.001))
-            .frame(width: w, height: h)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { g in
-                        let band = Int(g.location.x / LCDGrid.cell)
-                        guard band >= 0, band < eqCols else { return }
-                        // 0 i bunden af linje 5, 1 i toppen af linje 0
-                        let frac = Float(1 - min(1, max(0, g.location.y / h)))
-                        eq.set(band, (frac * 2 - 1) * EQSettings.range)
-                    }
-            )
-            .offset(x: LCDGrid.x(rightCol), y: top)
-            .accessibilityLabel("equalizer, 16 bands")
+    private var progressDots: Int {
+        guard player.duration > 0, !player.isLive else { return 0 }
+        let f = min(1, max(0, meter.position / player.duration))
+        return Int(Double(LCDGrid.cols * 5) * f)
     }
 
     /// track-baren: klik/træk for at spole
@@ -317,13 +278,6 @@ struct DisplayView: View {
             )
             .offset(x: LCDGrid.x(0), y: LCDGrid.y(7))
             .accessibilityLabel("position")
-    }
-
-    // MARK: tekster
-
-    private var progress: Double {
-        guard player.duration > 0, !player.isLive else { return 0 }
-        return min(1, max(0, meter.position / player.duration))
     }
 
     private var titleText: String {
@@ -357,21 +311,19 @@ struct DisplayView: View {
         return ""
     }
 
-    /// "MP3" / "FLAC" / "ALAC"
-    private var formatLine1: String {
-        if player.errorText != nil { return "ERROR" }
-        return (player.formatInfo.components(separatedBy: " · ").first ?? "").uppercased()
-    }
-
-    /// "320kbps 44.1khz" (+ bitdybde ved lossless)
-    private var formatLine2: String {
-        if let e = player.errorText { return e.lowercased() }
+    /// tre linjer: "MP3" / "320kbps" / "44.1khz" (wav og lossless: "WAV" / "44.1khz" / "16bit")
+    private var formatLines: (String, String, String) {
+        if let e = player.errorText { return ("ERROR", e.lowercased(), "") }
+        let codec = (player.formatInfo.components(separatedBy: " · ").first ?? "").uppercased()
         let first = player.formatInfo.components(separatedBy: " · ").dropFirst()
         let second = player.formatInfo2.components(separatedBy: " · ")
             .filter { $0 != "stereo" && $0 != "mono" }
-        return (Array(first) + second)
+        let parts = (Array(first) + second)
             .map { $0.replacingOccurrences(of: " ", with: "") }
-            .joined(separator: " ")
+            .filter { !$0.isEmpty }
+        let a = parts.first ?? ""
+        let b = parts.dropFirst().joined(separator: " ")
+        return (codec, a, b)
     }
 
     private var cover: some View {
@@ -389,7 +341,7 @@ struct DisplayView: View {
                     .fill(LinearGradient(colors: [Color(hex: 0x3a3c3f), Color(hex: 0x141516)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: 148, height: 148)
-                Circle().fill(Self.on.opacity(0.25)).frame(width: 64, height: 64).offset(x: 18, y: -11)
+                Circle().fill(Color.white.opacity(0.18)).frame(width: 64, height: 64).offset(x: 18, y: -11)
             }
         }
         .frame(width: 150, height: 150)
@@ -398,8 +350,78 @@ struct DisplayView: View {
     }
 }
 
+struct LCDLine: Equatable {
+    var col: Int
+    var row: Int
+    var text: String
+    var big = false
+}
+
+/// tænd prikkerne for en sti, med et svagt glød
+private func drawLit(_ ctx: GraphicsContext, _ path: Path, _ colors: LCDColors) {
+    if colors.glow > 0.01 {
+        ctx.drawLayer { l in
+            l.addFilter(.blur(radius: 1.6))
+            l.opacity = colors.glow
+            l.fill(path, with: .color(colors.on))
+        }
+    }
+    ctx.fill(path, with: .color(colors.on))
+}
+
+/// faste tekstlinjer (titel, kunstner, album, næste, format)
+private struct LCDTextLayer: View, Equatable {
+    var lines: [LCDLine]
+    var colors: LCDColors
+    var body: some View {
+        Canvas { ctx, _ in
+            var p = Path()
+            for l in lines {
+                if l.big { LCDGrid.addBigText(&p, l.text, col: l.col, row: l.row) }
+                else { LCDGrid.addText(&p, l.text, col: l.col, row: l.row) }
+            }
+            drawLit(ctx, p, colors)
+        }
+        .allowsHitTesting(false)
+        .drawingGroup()
+    }
+}
+
+/// tæller, tid, L/R og track-bar
+private struct LCDLiveLayer: View, Equatable {
+    var counter: String
+    var time: String
+    var vuL: Int
+    var vuR: Int
+    var progressDots: Int
+    var colors: LCDColors
+
+    var body: some View {
+        Canvas { ctx, _ in
+            var p = Path()
+            LCDGrid.addBigText(&p, counter, col: MPCDisplayView.leftCol, row: 0)
+            LCDGrid.addText(&p, time, col: MPCDisplayView.leftCol, row: 3)
+            LCDGrid.addText(&p, "L " + String(repeating: LCDFont.block, count: vuL), col: MPCDisplayView.rightCol, row: 0)
+            LCDGrid.addText(&p, "R " + String(repeating: LCDFont.block, count: vuR), col: MPCDisplayView.rightCol, row: 1)
+            // linje 7: prikkerne tændes felt for felt (mellemrummene forbliver mørke)
+            for k in 0..<max(0, progressDots) {
+                let col = k / 5, rx = k % 5
+                for ry in 5...6 {
+                    p.addRect(CGRect(x: LCDGrid.x(col) + CGFloat(rx) * LCDGrid.dot,
+                                     y: LCDGrid.y(7) + CGFloat(ry) * LCDGrid.dot,
+                                     width: LCDGrid.dotSize, height: LCDGrid.dotSize))
+                }
+            }
+            drawLit(ctx, p, colors)
+        }
+        .allowsHitTesting(false)
+        .drawingGroup()
+    }
+}
+
 /// de slukkede prikker: alle felter kan anes svagt (tegnes kun én gang)
-private struct GhostGrid: View {
+private struct GhostGrid: View, Equatable {
+    var color: Color
     var body: some View {
         Canvas { ctx, _ in
             var p = Path()
@@ -413,7 +435,7 @@ private struct GhostGrid: View {
             for col in 0..<LCDGrid.cols {
                 for ry in 5...6 { LCDGrid.addDotRow(&p, col: col, row: LCDGrid.rows - 1, ry: ry) }
             }
-            ctx.fill(p, with: .color(DisplayView.ghost))
+            ctx.fill(p, with: .color(color))
         }
         .allowsHitTesting(false)
         .drawingGroup()

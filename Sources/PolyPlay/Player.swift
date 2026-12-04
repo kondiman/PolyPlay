@@ -307,7 +307,7 @@ final class Player: NSObject, ObservableObject {
             let b = eqUnit.bands[i]
             b.filterType = .parametric
             b.frequency = f
-            b.bandwidth = 0.8
+            b.bandwidth = 1.0
             b.gain = 0
             b.bypass = false
         }

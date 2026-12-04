@@ -42,6 +42,7 @@ struct PolyPlayApp: App {
     @StateObject private var streams = StreamStore()
     @StateObject private var browser = Browser()
     @StateObject private var video = VideoController()
+    @AppStorage("displayStyle") private var displayStyle = DisplayStyle.classic.rawValue
 
     var body: some Scene {
         WindowGroup("poly play") {
@@ -58,6 +59,16 @@ struct PolyPlayApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("choose music folder …") { library.chooseFolder() }
                     .keyboardShortcut("o", modifiers: .command)
+            }
+            CommandMenu("display") {
+                Button((displayStyle == DisplayStyle.classic.rawValue ? "✓ " : "   ") + "classic") {
+                    displayStyle = DisplayStyle.classic.rawValue
+                }
+                .keyboardShortcut("1", modifiers: .command)
+                Button((displayStyle == DisplayStyle.mpc.rawValue ? "✓ " : "   ") + "mpc") {
+                    displayStyle = DisplayStyle.mpc.rawValue
+                }
+                .keyboardShortcut("2", modifiers: .command)
             }
         }
     }

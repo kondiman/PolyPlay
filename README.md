@@ -46,8 +46,9 @@ Appen er ikke signeret med et Apple-udviklercertifikat, så macOS siger måske, 
 | ◀◀ ▶❚❚ ▶▶ (F7–F9) | Apple-tastaturets medietaster: forrige / afspil-pause / næste (film: ±10 s) |
 | **volume** | træk op/ned (eller til siden). Dobbeltklik på balance = midten |
 | **shuffle** / **repeat** | tilfældig rækkefølge / start forfra |
-| **EQ** / **VU** | i lcd-displayet til højre: skift mellem L/R-meter og 16-bånds EQ (31.5 Hz – 16 kHz). Træk op/ned i søjlerne (±12 dB, 0 dB = halvvejs), **flat** nulstiller alle. Indstillingerne huskes. EQ virker på musikfiler og mkv-film |
-| **track-baren** | nederste linje i displayet: klik for at spole |
+| **display › classic / mpc** (⌘1 / ⌘2) | to udseender af displayet: **classic** (grønt med 7-segment tæller, spektrum og eq) eller **mpc** (karakter-lcd med L/R-meter, ingen eq). Valget huskes |
+| **contrast** | lille drejeknap ved open (kun mpc): skru ned, og baggrunden løftes og skriften svækkes – som på en akai s1000. Dobbeltklik = midten. Gemt finesse: **⌘-klik** skifter lcd-farve (grøn, rød, blå, hvid på sort, sort på hvid, orange), **højreklik** viser farverne |
+| **eq** / **vu** | classic-displayet, nederst til højre: skift mellem spektrum og 10-bånds EQ. Træk i håndtagene (±12 dB), dobbeltklik nulstiller et bånd, **flat** nulstiller alle. EQ virker på musikfiler og mkv-film – også når mpc-displayet er valgt |
 | favourite streams | klik for at spille. Indsæt et link (`https://…`, også `.pls`/`.m3u`) og tryk **+ add**. Skriv evt. et navn foran linket: `dr p6 https://…`. Højreklik for at omdøbe eller slette |
 
 | ⌘W | skjuler vinduet – musikken spiller videre. Klik på ikonet i dock'en for at få det frem. ⌘Q lukker |

@@ -334,7 +334,7 @@ struct MPCDisplayView: View {
         let s = meter.spectrum
         guard s.count > i, player.state == .playing else { return 0 }
         // hele blokke
-        return max(0, min(Self.vuBlocks, Int((Float(Self.vuBlocks) * s[i]).rounded())) * 5
+        return max(0, min(Self.vuBlocks, Int((Float(Self.vuBlocks) * s[i]).rounded()))) * 5
     }
 
     /// track-baren går en prik frem ad gangen (5 prikker pr. felt; mellemrummene forbliver mørke)

@@ -27,6 +27,9 @@ final class VisualsController: ObservableObject {
     private var lastIdle: TimeInterval = 0
     private var startedAt = Date()
     private var fsWindow: NSWindow?
+    private var prefetched: URL?
+    private var inputMonitor: Any?
+    private var mouseTravel: CGFloat = 0
 
     func attach(player: Player, video: VideoController) {
         self.player = player
@@ -67,10 +70,18 @@ final class VisualsController: ObservableObject {
     private func tick() {
         let idle = Self.systemIdle()
         defer { lastIdle = idle }
+        // læs rytmen i nummeret på forhånd, så den er klar når visuals starter
+        if let u = player?.current?.url, u != prefetched {
+            prefetched = u
+            Task { _ = await BeatAnalyzer.shared.map(for: u) }
+        }
         if mode != .off {
-            let grace = Date().timeIntervalSince(startedAt) < 1.5
-            // aktivitet: idle-tiden er faldet siden sidst
-            if !canRun || (!grace && idle + 0.25 < lastIdle) { stop(); return }
+            if !canRun { stop(); return }
+            // i fuld skærm lukker kun rigtige tryk/bevægelser (se inputMonitor)
+            if mode == .fullscreen { return }
+            let grace = Date().timeIntervalSince(startedAt) < 2.5
+            // aktivitet: idle-tiden er faldet tydeligt siden sidst
+            if !grace && idle < 0.6 && lastIdle > 1.5 { stop(); return }
             if mode == .window, idle >= Self.fullscreenAfter { enterFullscreen() }
             return
         }
@@ -92,6 +103,7 @@ final class VisualsController: ObservableObject {
     }
 
     func stop() {
+        if let m = inputMonitor { NSEvent.removeMonitor(m); inputMonitor = nil }
         if let w = fsWindow {
             NSApp.presentationOptions = []
             NSCursor.setHiddenUntilMouseMoves(false)
@@ -112,6 +124,7 @@ final class VisualsController: ObservableObject {
         win.backgroundColor = .black
         win.isReleasedWhenClosed = false
         win.hasShadow = false
+        win.acceptsMouseMovedEvents = true
         win.contentView = NSHostingView(rootView: VisualsScreen(engine: engine, player: player))
         win.setFrame(screen.frame, display: true)
         NSApp.presentationOptions = [.hideDock, .hideMenuBar]
@@ -120,6 +133,23 @@ final class VisualsController: ObservableObject {
         fsWindow = win
         startedAt = Date()
         mode = .fullscreen
+        // luk ved tast, klik, scroll eller en tydelig musebevægelse (ikke bare et ryk)
+        mouseTravel = 0
+        if inputMonitor == nil {
+            inputMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]) { [weak self] e in
+                MainActor.assumeIsolated {
+                    guard let self, self.mode == .fullscreen,
+                          Date().timeIntervalSince(self.startedAt) > 1.2 else { return }
+                    if e.type == .mouseMoved {
+                        self.mouseTravel += abs(e.deltaX) + abs(e.deltaY)
+                        if self.mouseTravel < 40 { return }
+                    }
+                    self.stop()
+                }
+                return e.type == .keyDown ? nil : e
+            }
+        }
     }
 }
 
@@ -266,23 +296,49 @@ final class VisualsEngine: ObservableObject {
             onsetsRecent.append(t)
         }
         onsetsRecent.removeAll { t - $0 > 8 }
-        let sinceBeat = t - lastBeatT
-        let pos = beat % 4
+        var sinceBeat = t - lastBeatT
+        var pos = beat % 4
+        var sinceHit = sinceBeat                       // tid siden sidste stortromme
+        var rate = Double(onsetsRecent.count) / 8.0    // anslag pr. sekund
+        var toChange: Double? = nil                    // sekunder til næste sceneskift (kendes på forhånd)
+
+        // filer: rytmen er læst på forhånd fra bølgeformen -> præcise slag, 1'ere og stortrommer
+        updateBeatMap(player)
+        if let map = beatMap, player.current?.url == beatURL {
+            onBeat = false
+            let tt = player.meter.position
+            if let i = map.beatIndex(at: tt) {
+                if i != beat {
+                    if abs(i - beat) > 8 { sceneBeat = i }   // spolet: start forfra
+                    beat = i
+                    onBeat = true
+                }
+                sinceBeat = tt - map.beats[i]
+                pos = map.position(i)
+                // næste 1'er mindst to takter efter sidste skift
+                let first = sceneBeat + 8
+                let j = first + ((map.downbeat - first) % 4 + 4) % 4
+                if j < map.beats.count { toChange = map.beats[j] - tt }
+            }
+            sinceHit = map.lastKick(at: tt).map { tt - $0 } ?? 9
+            rate = Double(map.kicks.filter { $0 > tt - 8 && $0 <= tt }.count) / 8.0
+        }
         // tempo og mood: 0 = roligt/ambient, 1 = hårdt og hurtigt
-        let rate = Double(onsetsRecent.count) / 8.0                       // anslag pr. sekund
         let intensity = min(1, max(0, rate / 2.6 * 0.6 + Double(energyAvg) * 0.8))
         let dark = brightAvg < 0.18
 
         // --- scene: skiftes hver anden takt (eller hvert 8. sekund uden takt)
         let barsDone = (beat - sceneBeat) / 8
-        if (onBeat && pos == 0 && barsDone >= 1) || t - sceneStart > (rate < 0.4 ? 9 : 16) {
+        // dissolve-scener blander allerede over til næste billede op til 1'eren (se nedenfor)
+        let preBlended = toChange != nil && (scene == .dissolve || scene == .exposure)
+        if (onBeat && pos == 0 && barsDone >= 1) || t - sceneStart > (rate < 0.4 ? 9 : (beatMap == nil ? 16 : 40)) {
             scene = pickScene(intensity)
             sceneStart = t
             sceneBeat = beat
             flash = intensity > 0.25 ? 1 : 0.6
             // næste billede fra albummets univers; efter det sidste tilbage til coveret
             if !pool.isEmpty {
-                dissolveFrom = prev
+                dissolveFrom = preBlended ? nil : prev
                 dissolveStart = t
                 poolIdx = poolIdx + 1 >= pool.count ? -1 : poolIdx + 1
                 label = poolIdx >= 0 ? pool[poolIdx].label : ""
@@ -304,8 +360,30 @@ final class VisualsEngine: ObservableObject {
         case .detail: img = detail(base, seed: beat)
         }
 
-        // grafiske brud: på slaget skærer sorte (af og til hvide) bjælker hårdt gennem billedet
-        if sinceBeat < 0.12, intensity > 0.2, pos % 2 == 1 {
+        // zoom-ind på stortrommen: et hurtigt skub ind, der slipper igen; hver 8. slag et hårdt snit tæt på
+        if sinceHit < 0.35 {
+            let k = CGFloat(exp(-sinceHit * 9))
+            let hard = beat % 8 == 7
+            let z = 1 + k * (hard ? 0.6 : 0.07)
+            var rr = SeededRandom(seed: UInt64(beat * 5 + 1))
+            let cx = size.width * CGFloat(0.3 + Double(rr.next(40)) / 100)
+            let cy = size.height * CGFloat(0.3 + Double(rr.next(40)) / 100)
+            let ang = hard ? (CGFloat(rr.next(200)) / 100 - 1) * 0.1 * k : 0
+            let tr = CGAffineTransform(translationX: cx, y: cy).rotated(by: ang).scaledBy(x: z, y: z).translatedBy(x: -cx, y: -cy)
+            img = img.clampedToExtent().transformed(by: tr).cropped(to: rect)
+        }
+
+        // kendt sceneskift lige om lidt: bland over til næste billede, så dissolven lander på 1'eren
+        if let tc = toChange, scene == .dissolve || scene == .exposure, !pool.isEmpty {
+            let d = min(2.4, max(0.8, 4 * 60 / max(60, beatMap?.bpm ?? 120)))
+            if tc < d {
+                let k = 1 - tc / d
+                img = mix(img, drift(otherImg, otherImg), CGFloat(k * k * (3 - 2 * k)))
+            }
+        }
+
+        // grafiske brud: på stortrommen skærer sorte (af og til hvide) bjælker hårdt gennem billedet
+        if sinceHit < 0.12, intensity > 0.2, pos % 2 == 1 {
             img = graphicBreak(img, seed: beat)
         }
 
@@ -317,8 +395,8 @@ final class VisualsEngine: ObservableObject {
         }
 
         // dobbelteksponering på stortrommen
-        if sinceBeat < 0.5 {
-            let k = CGFloat(1 - sinceBeat / 0.5) * 0.25
+        if sinceHit < 0.5 {
+            let k = CGFloat(1 - sinceHit / 0.5) * 0.25
             let a = Double(beat) * 2.4
             let ghost = img.transformed(by: CGAffineTransform(translationX: CGFloat(cos(a)) * 40, y: CGFloat(sin(a)) * 26))
             let lit = ghost.applyingFilter("CILightenBlendMode", parameters: [kCIInputBackgroundImageKey: img])
@@ -407,12 +485,30 @@ final class VisualsEngine: ObservableObject {
         }
     }
 
+    // rytmen læst på forhånd (kun filer; streams bruger den levende måling)
+    private var beatMap: BeatMap?
+    private var beatURL: URL?
+
+    private func updateBeatMap(_ player: Player) {
+        let url = player.current?.url
+        guard url != beatURL else { return }
+        beatURL = url
+        beatMap = nil
+        guard let url else { return }
+        Task { [weak self] in
+            let m = await BeatAnalyzer.shared.map(for: url)
+            guard let self, self.beatURL == url else { return }
+            self.beatMap = m
+            self.sceneBeat = self.beat
+        }
+    }
+
     private func pickScene(_ intensity: Double) -> Scene {
         let pool: [Scene]
         switch intensity {
-        case ..<0.33: pool = [.dissolve, .exposure, .duotone, .detail]
-        case ..<0.66: pool = [.exposure, .duotone, .diptych, .mono, .detail]
-        default:      pool = [.mono, .diptych, .glitch, .detail, .duotone]
+        case ..<0.33: pool = [.dissolve, .exposure, .duotone, .detail, .detail]
+        case ..<0.66: pool = [.exposure, .duotone, .diptych, .mono, .detail, .detail]
+        default:      pool = [.mono, .diptych, .glitch, .detail, .detail, .duotone]
         }
         var next = pool.randomElement() ?? .dissolve
         if next == scene { next = pool.randomElement() ?? .dissolve }
@@ -524,7 +620,9 @@ final class VisualsEngine: ObservableObject {
         var r = SeededRandom(seed: UInt64(seed * 17 + 3))
         let z = CGFloat(2.6 + Double(r.next(30)) / 10)          // 2,6–5,5 gange
         let cx = CGFloat(r.next(Int(size.width))), cy = CGFloat(r.next(Int(size.height)))
-        let tr = CGAffineTransform(translationX: size.width / 2, y: size.height / 2).scaledBy(x: z, y: z)
+        // skævt snit: let drejet, af og til hårdt
+        let ang = (CGFloat(r.next(200)) / 100 - 1) * (r.next(4) == 0 ? 0.35 : 0.12)
+        let tr = CGAffineTransform(translationX: size.width / 2, y: size.height / 2).rotated(by: ang).scaledBy(x: z, y: z)
             .translatedBy(x: -cx, y: -cy)
         return b.transformed(by: tr)
             .applyingFilter("CIColorControls", parameters: ["inputContrast": 1.25]).cropped(to: rect)

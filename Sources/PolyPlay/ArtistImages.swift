@@ -137,12 +137,16 @@ actor ArtistImages {
         let task = Task<[ArtistImage], Never> {
             async let live = Self.liveImages(artist: artist, near: year)
             async let albums = Self.albumImages(artist: artist, near: year)
-            // kun billeder af og fra kunstneren: koncertfotos og udgivelser fra perioden, flettet
-            let l = await live, al = await albums
+            // kunstnerens verden: koncertfotos, kunstnerens egen Wikipedia-side, pressefoto,
+            // alle frie billeder af kunstneren og udgivelser fra perioden – flettet
+            async let page = Self.artistPageImages(artist: artist)
+            async let press = Self.deezerPicture(artist: artist)
+            async let any = Self.anyArtistImages(artist: artist)
+            let l = await live, al = await albums, pg = await page, pr = await press, an = await any
+            let sources = [l, pg, an, pr, al]
             var out: [ArtistImage] = []
-            for i in 0..<max(l.count, al.count) {
-                if i < l.count { out.append(l[i]) }
-                if i < al.count { out.append(al[i]) }
+            for i in 0..<(sources.map(\.count).max() ?? 0) {
+                for src in sources where i < src.count { out.append(src[i]) }
             }
             return out
         }
@@ -226,6 +230,73 @@ actor ArtistImages {
     private static func year(in s: String) -> Int? {
         guard let r = s.range(of: "(19|20)\\d\\d", options: .regularExpression) else { return nil }
         return Int(s[r])
+    }
+
+    // MARK: mere af kunstneren
+
+    private static func download(_ urls: [URL], label: String, limit: Int) async -> [ArtistImage] {
+        var out: [ArtistImage] = []
+        for u in urls {
+            var r = URLRequest(url: u)
+            r.setValue("PolyPlay/1.0 (macOS music player; visuals)", forHTTPHeaderField: "User-Agent")
+            guard let (d, resp) = try? await URLSession.shared.data(for: r),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let img = NSImage(data: d) else { continue }
+            out.append(ArtistImage(image: img, year: 0, label: label, isLive: false))
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
+    /// billederne på kunstnerens egen Wikipedia-side (bandfotos, medlemmer, scener)
+    private static func artistPageImages(artist: String) async -> [ArtistImage] {
+        let a = CoverFetcher.normalize(artist)
+        guard let d = await wiki([URLQueryItem(name: "list", value: "search"),
+                                  URLQueryItem(name: "srsearch", value: "\(artist) band musician"),
+                                  URLQueryItem(name: "srlimit", value: "5")]),
+              let hits = try? JSONDecoder().decode(WikiSearch.self, from: d).query?.search,
+              let page = hits.first(where: {
+                  let t = CoverFetcher.normalize($0.title)
+                  return t == a || t.hasPrefix(a + " ")
+              })?.title
+        else { return [] }
+        guard let d2 = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "generator", value: "images"),
+                                   URLQueryItem(name: "gimlimit", value: "40"), URLQueryItem(name: "prop", value: "imageinfo"),
+                                   URLQueryItem(name: "iiprop", value: "url|size|mime"), URLQueryItem(name: "iiurlwidth", value: "1280")]),
+              let pages = try? JSONDecoder().decode(WikiPages.self, from: d2).query?.pages?.values
+        else { return [] }
+        let urls = pages.compactMap { p -> URL? in
+            guard let i = p.imageinfo?.first, let t = i.thumburl,
+                  ["image/jpeg", "image/png"].contains(i.mime ?? ""),
+                  (i.width ?? 0) >= 500, (i.height ?? 0) >= 300 else { return nil }
+            return URL(string: t)
+        }
+        return await download(urls.shuffled(), label: "artist", limit: 8)
+    }
+
+    /// alle frie billeder af kunstneren på Commons (ikke kun koncerter)
+    private static func anyArtistImages(artist: String) async -> [ArtistImage] {
+        let urls = await commonsSearch("\"\(artist)\" filetype:bitmap", count: 40)
+        return await download(urls, label: "artist", limit: 8)
+    }
+
+    /// kunstnerens pressefoto (Deezer, åben søgning uden konto)
+    private struct DeezerArtists: Decodable {
+        struct A: Decodable { let name: String?; let picture_xl: String? }
+        let data: [A]?
+    }
+
+    private static func deezerPicture(artist: String) async -> [ArtistImage] {
+        var c = URLComponents(string: "https://api.deezer.com/search/artist")!
+        c.queryItems = [URLQueryItem(name: "q", value: artist), URLQueryItem(name: "limit", value: "3")]
+        guard let u = c.url,
+              let (d, _) = try? await URLSession.shared.data(from: u),
+              let res = try? JSONDecoder().decode(DeezerArtists.self, from: d).data else { return [] }
+        let want = CoverFetcher.normalize(artist)
+        guard let hit = res.first(where: { CoverFetcher.normalize($0.name ?? "") == want }),
+              let p = hit.picture_xl, let pu = URL(string: p),
+              !p.contains("/artist//") else { return [] }   // tomt standardbillede
+        return await download([pu], label: "artist", limit: 1)
     }
 
     // MARK: tema ud fra titlen ("time" -> ure, "money" -> penge …)

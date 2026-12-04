@@ -67,8 +67,8 @@ final class VideoController: ObservableObject {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "afspil"
-        panel.message = "vælg en film (mp4, mov, m4v eller mkv)"
+        panel.prompt = "play"
+        panel.message = "choose a film (mp4, mov, m4v or mkv)"
         panel.allowedContentTypes = ["mp4", "m4v", "mov", "mkv"].compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK, let url = panel.url {
             open(url)
@@ -142,7 +142,7 @@ final class VideoController: ObservableObject {
 
     private func showError(_ file: String, _ message: String) {
         let alert = NSAlert()
-        alert.messageText = "kan ikke afspille \(file)"
+        alert.messageText = "cannot play \(file)"
         alert.informativeText = message
         alert.addButton(withTitle: "ok")
         alert.runModal()
@@ -432,7 +432,7 @@ struct VideoDisplayView: View {
                 Color.black
                 VideoSurface(video: video, fullscreen: false)
                 if video.isFullscreen {
-                    Text("vises i fuld skærm · dobbeltklik eller esc for at vende tilbage")
+                    Text("shown in full screen · double-click or esc to return")
                         .font(Theme.font(12))
                         .foregroundColor(Theme.lcdDim)
                 }

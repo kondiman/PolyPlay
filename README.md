@@ -7,7 +7,7 @@ En lille, enkel musikafspiller til macOS. Peg den på din musikmappe, browse kun
 
 ## Film
 
-- Træk en film ind på displayet, eller tryk **åben** ⏏ yderst til højre.
+- Træk en film ind på displayet, eller tryk **open** ⏏ yderst til højre.
 - Formater: mp4, mov, m4v og mkv med H.264 eller HEVC (H.265), op til 4K.
 - Kan Macen afkode filen i hardware, gør den det. Ellers (fx 10-bit HEVC på Intel-Macs før 2017) afkoder FFmpeg på alle kerner, og billeder springes over hvis den kommer bagud, så lyden altid kører rent. Infobjælken viser "hardware" eller "software (alle kerner)".
 - Lyd i mkv: AAC, AC-3, E-AC-3, DTS, TrueHD, FLAC, Opus m.fl. (via et lille FFmpeg-udsnit, LGPL).
@@ -36,7 +36,7 @@ Appen er ikke signeret med et Apple-udviklercertifikat, så macOS siger måske, 
 
 | | |
 |---|---|
-| **vælg mappe** | peg på din musikmappe (huskes) |
+| **choose folder** | peg på din musikmappe (huskes) |
 | klik | markér kunstner / album / nummer |
 | dobbeltklik | spil album eller nummer |
 | skriv bogstaver | hop i den aktive kolonne (fx "po" → portishead) |
@@ -44,9 +44,9 @@ Appen er ikke signeret med et Apple-udviklercertifikat, så macOS siger måske, 
 | return | spil det markerede · mellemrum = afspil/pause |
 | ← / → | spol i nummeret: 5 s (hold nede: 10 s ad gangen) |
 | ◀◀ ▶❚❚ ▶▶ (F7–F9) | Apple-tastaturets medietaster: forrige / afspil-pause / næste (film: ±10 s) |
-| **volume** / **balance** | træk op/ned (eller til siden). Dobbeltklik på balance = midten |
-| **bland** / **gentag** | tilfældig rækkefølge / start forfra |
-| favoritstreams | klik for at spille. Indsæt et link (`https://…`, også `.pls`/`.m3u`) og tryk **+ tilføj**. Skriv evt. et navn foran linket: `dr p6 https://…`. Højreklik for at omdøbe eller slette |
+| **volume** | træk op/ned (eller til siden). Dobbeltklik på balance = midten |
+| **shuffle** / **repeat** | tilfældig rækkefølge / start forfra |
+| favourite streams | klik for at spille. Indsæt et link (`https://…`, også `.pls`/`.m3u`) og tryk **+ add**. Skriv evt. et navn foran linket: `dr p6 https://…`. Højreklik for at omdøbe eller slette |
 
 | ⌘W | skjuler vinduet – musikken spiller videre. Klik på ikonet i dock'en for at få det frem. ⌘Q lukker |
 | træk ≡ | flyt en stream op eller ned i listen |

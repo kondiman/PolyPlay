@@ -29,7 +29,7 @@ struct ContentView: View {
                         .transition(.asymmetric(insertion: .opacity, removal: .opacity))
                 } else {
                     VStack(alignment: .leading, spacing: 14) {
-                        SectionTitle(text: "afspiller")
+                        SectionTitle(text: "player")
                         DisplayView(meter: player.meter)
                     }
                     .transition(.opacity)
@@ -120,10 +120,10 @@ struct ContentView: View {
         let w = Self.keyWidth
         return HStack(alignment: .top, spacing: 12) {
             // i filmtilstand: forrige/næste spoler 10 s
-            BraunKey(symbol: "backward.end.fill", label: v ? "−10 s" : "forrige", width: w) {
+            BraunKey(symbol: "backward.end.fill", label: v ? "−10 s" : "prev", width: w) {
                 v ? video.skip(-10) : player.previous()
             }
-            BraunKey(symbol: "play.fill", label: "afspil",
+            BraunKey(symbol: "play.fill", label: "play",
                      on: v ? video.isPlaying : player.state == .playing, width: w) {
                 v ? video.play() : playOrStart()
             }
@@ -135,20 +135,20 @@ struct ContentView: View {
             BraunKey(symbol: "stop.fill", label: "stop", width: w) {
                 v ? video.close() : player.stop()
             }
-            BraunKey(symbol: "forward.end.fill", label: v ? "+10 s" : "næste", width: w) {
+            BraunKey(symbol: "forward.end.fill", label: v ? "+10 s" : "next", width: w) {
                 v ? video.skip(10) : player.next()
             }
 
             VLine().frame(height: 58).padding(.top, -4)
 
-            BraunKey(symbol: "shuffle", label: "bland", on: player.shuffle && !v, width: w) { player.shuffle.toggle() }
+            BraunKey(symbol: "shuffle", label: "shuffle", on: player.shuffle && !v, width: w) { player.shuffle.toggle() }
                 .disabled(v).opacity(v ? 0.45 : 1)
-            BraunKey(symbol: "repeat", label: "gentag", on: player.repeatAll && !v, width: w) { player.repeatAll.toggle() }
+            BraunKey(symbol: "repeat", label: "repeat", on: player.repeatAll && !v, width: w) { player.repeatAll.toggle() }
                 .disabled(v).opacity(v ? 0.45 : 1)
 
             Spacer(minLength: 0)
 
-            BraunKey(symbol: "eject.fill", label: "åben", width: w) { video.openPanel() }
+            BraunKey(symbol: "eject.fill", label: "open", width: w) { video.openPanel() }
         }
     }
 
@@ -247,14 +247,14 @@ struct DisplayView: View {
     private var line2: String {
         if let t = player.current { return t.title.lowercased() }
         if let s = player.currentStream { return player.streamTitle.isEmpty ? s.name.lowercased() : player.streamTitle }
-        return "klar"
+        return "ready"
     }
     private var line3: String {
         if let t = player.current {
             return t.year.isEmpty ? t.album.lowercased() : t.album.lowercased() + " · " + t.year
         }
         if let s = player.currentStream { return URL(string: s.url)?.host ?? "" }
-        return "vælg et nummer"
+        return "choose a track"
     }
     private var line4: String {
         if let t = player.current { return t.genre.lowercased() }
@@ -370,7 +370,7 @@ struct LibraryPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
-                SectionTitle(text: "bibliotek")
+                SectionTitle(text: "library")
                 Text(library.folderDisplay)
                     .font(Theme.font(12, .semibold))
                     .foregroundColor(Theme.secondary)
@@ -380,15 +380,15 @@ struct LibraryPane: View {
                     .foregroundColor(Theme.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                PushButton(label: "vælg mappe") { library.chooseFolder() }
+                PushButton(label: "choose folder") { library.chooseFolder() }
                     .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 4 }
             }
             .padding(.bottom, 16)
 
             HStack(spacing: 0) {
-                header("kunstner", .artists).frame(width: 190, alignment: .leading)
+                header("artist", .artists).frame(width: 190, alignment: .leading)
                 header("album", .albums).frame(width: 190, alignment: .leading)
-                header("numre", .tracks)
+                header("tracks", .tracks)
                 Spacer()
             }
             HLine().padding(.top, 8)
@@ -405,9 +405,9 @@ struct LibraryPane: View {
     }
 
     private var status: String {
-        if library.isScanning { return "indlæser … \(library.scanned) numre" }
+        if library.isScanning { return "loading … \(library.scanned) tracks" }
         if library.folder == nil { return "" }
-        return "dobbeltklik for at spille · skriv for at hoppe"
+        return "double-click to play · type to jump"
     }
 
     /// kolonneoverskrift; den aktive (piletasterne) får en grøn streg
@@ -434,7 +434,7 @@ struct LibraryPane: View {
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if library.folder == nil {
-                        Text("vælg en musikmappe").font(Theme.font(12)).foregroundColor(Theme.secondary).padding(.top, 6)
+                        Text("choose a music folder").font(Theme.font(12)).foregroundColor(Theme.secondary).padding(.top, 6)
                     }
                     ForEach(browser.artists) { a in
                         Row(text: a.name, marked: browser.artistID == a.id, bold: browser.artistID == a.id)
@@ -576,7 +576,7 @@ struct StreamsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionTitle(text: "favoritstreams").padding(.bottom, 12)
+            SectionTitle(text: "favourite streams").padding(.bottom, 12)
 
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -607,13 +607,13 @@ struct StreamsPane: View {
                         .onDrop(of: [UTType.text],
                                 delegate: StreamDropDelegate(target: s, store: streams, dragging: $dragging))
                         .contextMenu {
-                            Button("omdøb") { rename(s) }
-                            Button("kopiér link") {
+                            Button("rename") { rename(s) }
+                            Button("copy link") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(s.url, forType: .string)
                             }
                             Divider()
-                            Button("slet") { streams.remove(s) }
+                            Button("delete") { streams.remove(s) }
                         }
                     }
                 }
@@ -621,12 +621,12 @@ struct StreamsPane: View {
             }
 
             HStack(spacing: 8) {
-                TextField(invalid ? "ugyldigt link – prøv igen" : "indsæt streamlink …", text: $newLink)
+                TextField(invalid ? "invalid link – try again" : "paste stream link …", text: $newLink)
                     .textFieldStyle(.plain)
                     .font(Theme.font(11))
                     .onSubmit(add)
                 Button(action: add) {
-                    Text("+ tilføj").font(Theme.font(11, .semibold)).foregroundColor(Theme.text)
+                    Text("+ add").font(Theme.font(11, .semibold)).foregroundColor(Theme.text)
                 }
                 .buttonStyle(.plain)
             }
@@ -640,12 +640,12 @@ struct StreamsPane: View {
 
     private func rename(_ item: StreamItem) {
         let alert = NSAlert()
-        alert.messageText = "omdøb stream"
+        alert.messageText = "rename stream"
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
         field.stringValue = item.name
         alert.accessoryView = field
-        alert.addButton(withTitle: "gem")
-        alert.addButton(withTitle: "annullér")
+        alert.addButton(withTitle: "save")
+        alert.addButton(withTitle: "cancel")
         alert.window.initialFirstResponder = field
         if alert.runModal() == .alertFirstButtonReturn {
             streams.rename(item, to: field.stringValue)
@@ -678,7 +678,7 @@ struct Grip: View {
             }
         }
         .frame(width: 20, height: 20)
-        .accessibilityLabel("træk for at flytte")
+        .accessibilityLabel("drag to move")
     }
 }
 

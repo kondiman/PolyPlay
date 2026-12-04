@@ -67,7 +67,7 @@ final class Library: ObservableObject {
     }
 
     var folderDisplay: String {
-        guard let folder else { return "ingen mappe valgt" }
+        guard let folder else { return "no folder chosen" }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let p = folder.path
         return p.hasPrefix(home) ? "~" + p.dropFirst(home.count) : p
@@ -78,8 +78,8 @@ final class Library: ObservableObject {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "vælg"
-        panel.message = "vælg din musikmappe"
+        panel.prompt = "choose"
+        panel.message = "choose your music folder"
         if let folder { panel.directoryURL = folder }
         if panel.runModal() == .OK, let url = panel.url {
             folder = url
@@ -172,7 +172,16 @@ final class Library: ObservableObject {
               let cache = try? JSONDecoder().decode(LibraryCache.self, from: data),
               cache.version == 2, cache.folder == root.path else { return [:] }
         var out: [FileStamp: Track] = [:]
-        for e in cache.entries { out[e.stamp] = e.track }
+        let english = ["ukendt kunstner": "unknown artist", "løse numre": "loose tracks"]
+        for e in cache.entries {
+            var t = e.track
+            if english[t.artist] != nil || english[t.album] != nil {
+                t = Track(url: t.url, title: t.title,
+                          artist: english[t.artist] ?? t.artist, album: english[t.album] ?? t.album,
+                          number: t.number, duration: t.duration, year: t.year, genre: t.genre)
+            }
+            out[e.stamp] = t
+        }
         return out
     }
 
@@ -208,9 +217,9 @@ final class Library: ObservableObject {
         let parent = url.deletingLastPathComponent()
         let grand = parent.deletingLastPathComponent()
         let isRootParent = parent.standardizedFileURL == root.standardizedFileURL
-        let folderAlbum = isRootParent ? "løse numre" : parent.lastPathComponent
+        let folderAlbum = isRootParent ? "loose tracks" : parent.lastPathComponent
         let folderArtist = (isRootParent || grand.standardizedFileURL == root.standardizedFileURL)
-            ? "ukendt kunstner" : grand.lastPathComponent
+            ? "unknown artist" : grand.lastPathComponent
 
         var title = cleanTitle
         var artist = folderArtist
@@ -309,7 +318,7 @@ final class Library: ObservableObject {
             if let top, Double(top.value.count) / Double(ts.count) >= 0.5 {
                 artistName = top.value[0].artist
             } else {
-                artistName = "diverse kunstnere"
+                artistName = "various artists"
             }
             let albumCounts = Dictionary(grouping: ts, by: { $0.album })
             let albumName = albumCounts.max { $0.value.count < $1.value.count }?.key ?? URL(fileURLWithPath: path).lastPathComponent

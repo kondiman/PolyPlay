@@ -317,7 +317,7 @@ final class Player: NSObject, ObservableObject {
         position = 0
         streamTitle = ""
         errorText = nil
-        formatInfo = "stream · forbinder …"
+        formatInfo = "stream · connecting …"
         formatInfo2 = ""
         state = .playing
         generation += 1
@@ -326,7 +326,7 @@ final class Player: NSObject, ObservableObject {
             let url = await StreamStore.resolve(item.url)
             guard let self, gen == self.generation else { return }
             guard let url else {
-                self.errorText = "ugyldigt streamlink"
+                self.errorText = "invalid stream link"
                 self.state = .stopped
                 return
             }
@@ -372,7 +372,7 @@ final class Player: NSObject, ObservableObject {
         if avPlayer != nil {
             if avLive {
                 stopAV()
-                formatInfo = "stream · stoppet"
+                formatInfo = "stream · stopped"
             } else {
                 avPlayer?.pause()
                 avPlayer?.seek(to: .zero)
@@ -559,9 +559,9 @@ final class Player: NSObject, ObservableObject {
 
     private func avStatus(failed: Bool, ready: Bool, duration d: Double) {
         if failed {
-            errorText = isLive ? "kan ikke forbinde til stream" : "kan ikke afspille filen"
+            errorText = isLive ? "cannot connect to stream" : "cannot play the file"
             state = .stopped
-            formatInfo = isLive ? "stream · fejl" : formatInfo
+            formatInfo = isLive ? "stream · error" : formatInfo
         } else if ready {
             attachAVTap()
             if isLive {
@@ -696,14 +696,14 @@ final class Player: NSObject, ObservableObject {
 
     var trackOfText: String {
         guard source == .library, current != nil, !queue.isEmpty else { return "" }
-        return "nummer \(index + 1) af \(queue.count)"
+        return "track \(index + 1) of \(queue.count)"
     }
 
     var nextText: String {
         guard source == .library, current != nil, !queue.isEmpty else { return "" }
-        if shuffle { return "næste: tilfældigt" }
-        if index + 1 < queue.count { return "næste: " + queue[index + 1].title.lowercased() }
-        return repeatAll ? "næste: " + queue[0].title.lowercased() : "sidste nummer"
+        if shuffle { return "next: random" }
+        if index + 1 < queue.count { return "next: " + queue[index + 1].title.lowercased() }
+        return repeatAll ? "next: " + queue[0].title.lowercased() : "last track"
     }
 }
 

@@ -14,7 +14,7 @@ enum VideoError: LocalizedError {
         switch self {
         case .open(let s): return s
         case .unsupported(let s): return s
-        case .needsFFmpeg: return "skifter til ffmpeg"
+        case .needsFFmpeg: return "switching to ffmpeg"
         }
     }
 }
@@ -43,7 +43,7 @@ func channelLabel(_ n: Int) -> String {
     case 6: return "5.1"
     case 8: return "7.1"
     case 0: return ""
-    default: return "\(n) kan."
+    default: return "\(n) ch."
     }
 }
 
@@ -106,7 +106,7 @@ final class AVPlayerBackend: VideoBackend, @unchecked Sendable {
                 hwText = VTIsHardwareDecodeSupported(CMFormatDescriptionGetMediaSubType(fd)) ? "hardware" : "software"
             }
         } else {
-            throw VideoError.unsupported("filen har intet billede")
+            throw VideoError.unsupported("the file has no picture")
         }
         if let a = tracks.first(where: { $0.mediaType == .audio }) {
             let fds = try await a.load(.formatDescriptions)
@@ -151,7 +151,7 @@ final class AVPlayerBackend: VideoBackend, @unchecked Sendable {
     var isFinished: Bool { ended }
 
     var failure: String? {
-        if player.currentItem?.status == .failed { return "kan ikke afspille filen" }
+        if player.currentItem?.status == .failed { return "cannot play the file" }
         return nil
     }
 
@@ -261,7 +261,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
             }
             return (h, info, params)
         }.value
-        guard let h = result.0 else { throw VideoError.open("kan ikke åbne filen") }
+        guard let h = result.0 else { throw VideoError.open("cannot open the file") }
         var info = result.1
         let inband = result.2
 
@@ -271,12 +271,12 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
         let aName = Self.cString(&info.audio_codec_name)
         guard codec == 1 || codec == 2 else {
             pd_close(h)
-            throw VideoError.unsupported("videoformatet \(vName.isEmpty ? "?" : vName) understøttes ikke (kun h264 og hevc)")
+            throw VideoError.unsupported("video format \(vName.isEmpty ? "?" : vName) is not supported (h264 and hevc only)")
         }
 
         guard let edPtr = info.extradata, info.extradata_size > 0 else {
             pd_close(h)
-            throw VideoError.unsupported("videoen mangler opsætningsdata")
+            throw VideoError.unsupported("the video is missing its setup data")
         }
         let extradata = Data(bytes: edPtr, count: Int(info.extradata_size))
         let atom = codec == 1 ? "avcC" : "hvcC"
@@ -307,7 +307,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
             videoFormat = vfd           // sidste udvej: lad Macen prøve i software
         } else {
             pd_close(h)
-            throw VideoError.unsupported("kan ikke læse videoens opsætning")
+            throw VideoError.unsupported("cannot read the video setup")
         }
 
         if info.has_audio != 0 {
@@ -335,7 +335,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
             let ch = channelLabel(Int(info.audio_channels))
             parts.append(ch.isEmpty ? aName : "\(aName) \(ch)")
         }
-        parts.append(softwareDecode ? "software (alle kerner)" : (videoFormat.map(Self.hardwareCanDecode) == true ? "hardware" : "software"))
+        parts.append(softwareDecode ? "software (all cores)" : (videoFormat.map(Self.hardwareCanDecode) == true ? "hardware" : "software"))
         infoText = parts.filter { !$0.isEmpty }.joined(separator: " · ")
 
         queue.sync { handle = h }
@@ -528,8 +528,8 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     }
 
     var failure: String? {
-        if displayLayer.status == .failed { return "videoen kan ikke afkodes på denne mac" }
-        if locked({ badPixelFormat }) { return "billedformatet understøttes ikke (kun 4:2:0, 8- eller 10-bit)" }
+        if displayLayer.status == .failed { return "this mac cannot decode the video" }
+        if locked({ badPixelFormat }) { return "picture format not supported (4:2:0, 8 or 10-bit only)" }
         return nil
     }
 

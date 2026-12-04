@@ -100,7 +100,7 @@ struct PushButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(pressed: $pressed))
-        .accessibilityLabel(label ?? "knap")
+        .accessibilityLabel(label ?? "button")
     }
 }
 
@@ -138,7 +138,7 @@ struct Knob: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded { if let d = detent { value = d } })
         .accessibilityElement()
         .accessibilityLabel(label)
-        .accessibilityValue("\(Int(value * 10)) af 10")
+        .accessibilityValue("\(Int(value * 10)) of 10")
         .accessibilityAdjustableAction { dir in
             switch dir {
             case .increment: value = min(1, value + 0.05)

@@ -141,7 +141,7 @@ final class NowPlaying {
             // Intet i gang: bliv alligevel stående som "afspiller nu" (på pause),
             // så medietasterne går til poly play og ikke vækker Musik/iTunes.
             info[MPMediaItemPropertyTitle] = "poly play"
-            info[MPMediaItemPropertyArtist] = "klar"
+            info[MPMediaItemPropertyArtist] = "ready"
             info[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
             info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
             center.nowPlayingInfo = info

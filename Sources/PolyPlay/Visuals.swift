@@ -316,7 +316,7 @@ final class VisualsEngine: ObservableObject {
                 sinceBeat = tt - map.beats[i]
                 pos = map.position(i)
                 // næste 1'er mindst to takter efter sidste skift
-                let first = sceneBeat + 8
+                let first = sceneBeat + 16
                 let j = first + ((map.downbeat - first) % 4 + 4) % 4
                 if j < map.beats.count { toChange = map.beats[j] - tt }
             }
@@ -328,10 +328,10 @@ final class VisualsEngine: ObservableObject {
         let dark = brightAvg < 0.18
 
         // --- scene: skiftes hver anden takt (eller hvert 8. sekund uden takt)
-        let barsDone = (beat - sceneBeat) / 8
+        let barsDone = (beat - sceneBeat) / 16
         // dissolve-scener blander allerede over til næste billede op til 1'eren (se nedenfor)
         let preBlended = toChange != nil && (scene == .dissolve || scene == .exposure)
-        if (onBeat && pos == 0 && barsDone >= 1) || t - sceneStart > (rate < 0.4 ? 9 : (beatMap == nil ? 16 : 40)) {
+        if (onBeat && pos == 0 && barsDone >= 1) || t - sceneStart > (rate < 0.4 ? 18 : (beatMap == nil ? 24 : 60)) {
             scene = pickScene(intensity)
             sceneStart = t
             sceneBeat = beat
@@ -357,14 +357,14 @@ final class VisualsEngine: ObservableObject {
         case .duotone: img = duotone(img, hit: hit, dark: dark)
         case .diptych: img = diptych(img, otherImg, swap: (beat / 4) % 2 == 1)
         case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
-        case .detail: img = detail(base, seed: beat)
+        case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
         }
 
         // zoom-ind på stortrommen: et hurtigt skub ind, der slipper igen; hver 8. slag et hårdt snit tæt på
         if sinceHit < 0.35 {
             let k = CGFloat(exp(-sinceHit * 9))
-            let hard = beat % 8 == 7
-            let z = 1 + k * (hard ? 0.6 : 0.07)
+            let hard = beat % 16 == 15
+            let z = 1 + k * (hard ? 0.45 : 0.035)
             var rr = SeededRandom(seed: UInt64(beat * 5 + 1))
             let cx = size.width * CGFloat(0.3 + Double(rr.next(40)) / 100)
             let cy = size.height * CGFloat(0.3 + Double(rr.next(40)) / 100)
@@ -375,7 +375,7 @@ final class VisualsEngine: ObservableObject {
 
         // kendt sceneskift lige om lidt: bland over til næste billede, så dissolven lander på 1'eren
         if let tc = toChange, scene == .dissolve || scene == .exposure, !pool.isEmpty {
-            let d = min(2.4, max(0.8, 4 * 60 / max(60, beatMap?.bpm ?? 120)))
+            let d = min(3.5, max(1.2, 8 * 60 / max(60, beatMap?.bpm ?? 120)))
             if tc < d {
                 let k = 1 - tc / d
                 img = mix(img, drift(otherImg, otherImg), CGFloat(k * k * (3 - 2 * k)))
@@ -383,20 +383,20 @@ final class VisualsEngine: ObservableObject {
         }
 
         // grafiske brud: på stortrommen skærer sorte (af og til hvide) bjælker hårdt gennem billedet
-        if sinceHit < 0.12, intensity > 0.2, pos % 2 == 1 {
+        if sinceHit < 0.1, intensity > 0.45, pos == 3, beat % 8 == 7 {
             img = graphicBreak(img, seed: beat)
         }
 
         // skift af billede: lang dissolve (eller hårdt klip i de grafiske scener)
         if let from = dissolveFrom {
-            let k = (t - dissolveStart) / 2.4
+            let k = (t - dissolveStart) / 3.5
             if k >= 1 || scene == .mono || scene == .glitch { dissolveFrom = nil }
             else { img = mix(from, img, CGFloat(k * k * (3 - 2 * k))) }
         }
 
         // dobbelteksponering på stortrommen
         if sinceHit < 0.5 {
-            let k = CGFloat(1 - sinceHit / 0.5) * 0.25
+            let k = CGFloat(1 - sinceHit / 0.5) * 0.14
             let a = Double(beat) * 2.4
             let ghost = img.transformed(by: CGAffineTransform(translationX: CGFloat(cos(a)) * 40, y: CGFloat(sin(a)) * 26))
             let lit = ghost.applyingFilter("CILightenBlendMode", parameters: [kCIInputBackgroundImageKey: img])

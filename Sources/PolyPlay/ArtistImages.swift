@@ -18,6 +18,22 @@ struct TrackWorld {
     var story: [String] = []
 }
 
+/// ingen politiske billeder: titel/beskrivelse med disse ord springes over
+enum ImageFilter {
+    static let blocked = [
+        "protest", "politic", "election", "campaign", "rally", "parliament", "president", "minister",
+        "government", "senate", "congress", "party conference", "demonstration", "demonstrator", "march for",
+        "referendum", "vote", "voting", "activist", "activism", "petition", "strike", "riot", "police",
+        "military", "army", "soldier", "war ", "anti-war", "weapon", "flag", "banner", "brexit", "trump",
+        "biden", "palestin", "gaza", "israel", "ukrain", "russia", "putin", "refugee", "summit", "un general",
+        "labour party", "conservative party", "democrat", "republican", "climate march", "extinction rebellion"]
+
+    static func isOK(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return !blocked.contains { t.contains($0) }
+    }
+}
+
 actor ArtistImages {
     static let shared = ArtistImages()
     private var worlds: [String: TrackWorld] = [:]
@@ -54,7 +70,10 @@ actor ArtistImages {
             let extract: String?
             let imageinfo: [Info]?
         }
-        struct Info: Decodable { let thumburl: String?; let width: Int?; let height: Int?; let mime: String? }
+        struct Info: Decodable {
+            let thumburl: String?; let width: Int?; let height: Int?; let mime: String?
+            let extmetadata: [String: CommonsResponse.Meta]?
+        }
         let query: Q?
     }
 
@@ -106,12 +125,14 @@ actor ArtistImages {
         // billederne på siden (fotos, ikke ikoner og logoer)
         if let d = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "generator", value: "images"),
                                URLQueryItem(name: "gimlimit", value: "40"), URLQueryItem(name: "prop", value: "imageinfo"),
-                               URLQueryItem(name: "iiprop", value: "url|size|mime"), URLQueryItem(name: "iiurlwidth", value: "1280")]),
+                               URLQueryItem(name: "iiprop", value: "url|size|mime|extmetadata"), URLQueryItem(name: "iiurlwidth", value: "1280")]),
            let pages = try? JSONDecoder().decode(WikiPages.self, from: d).query?.pages?.values {
             for p in pages {
                 guard let i = p.imageinfo?.first, let t = i.thumburl, let u = URL(string: t),
                       ["image/jpeg", "image/png"].contains(i.mime ?? ""),
-                      (i.width ?? 0) >= 500, (i.height ?? 0) >= 300 else { continue }
+                      (i.width ?? 0) >= 500, (i.height ?? 0) >= 300,
+                      ImageFilter.isOK((p.title ?? "") + " " + (i.extmetadata?["ImageDescription"]?.value ?? ""))
+                else { continue }
                 var r = URLRequest(url: u)
                 r.setValue("PolyPlay/1.0 (macOS music player; visuals)", forHTTPHeaderField: "User-Agent")
                 guard let (data, resp) = try? await URLSession.shared.data(for: r),
@@ -202,7 +223,7 @@ actor ArtistImages {
             if let w = info.width, let h = info.height, (w < 800 || h > w) { continue }
             // kunstnernavnet skal stå i titel eller beskrivelse
             let desc = (info.extmetadata?["ImageDescription"]?.value ?? "") + " " + (p.title ?? "")
-            guard CoverFetcher.normalize(desc).contains(want) else { continue }
+            guard CoverFetcher.normalize(desc).contains(want), ImageFilter.isOK(desc) else { continue }
             let dateText = info.extmetadata?["DateTimeOriginal"]?.value ?? info.extmetadata?["DateTime"]?.value ?? ""
             let year = Self.year(in: dateText) ?? 0
             picks.append((u, year))
@@ -262,13 +283,15 @@ actor ArtistImages {
         else { return [] }
         guard let d2 = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "generator", value: "images"),
                                    URLQueryItem(name: "gimlimit", value: "40"), URLQueryItem(name: "prop", value: "imageinfo"),
-                                   URLQueryItem(name: "iiprop", value: "url|size|mime"), URLQueryItem(name: "iiurlwidth", value: "1280")]),
+                                   URLQueryItem(name: "iiprop", value: "url|size|mime|extmetadata"), URLQueryItem(name: "iiurlwidth", value: "1280")]),
               let pages = try? JSONDecoder().decode(WikiPages.self, from: d2).query?.pages?.values
         else { return [] }
         let urls = pages.compactMap { p -> URL? in
             guard let i = p.imageinfo?.first, let t = i.thumburl,
                   ["image/jpeg", "image/png"].contains(i.mime ?? ""),
-                  (i.width ?? 0) >= 500, (i.height ?? 0) >= 300 else { return nil }
+                  (i.width ?? 0) >= 500, (i.height ?? 0) >= 300,
+                  ImageFilter.isOK((p.title ?? "") + " " + (i.extmetadata?["ImageDescription"]?.value ?? ""))
+            else { return nil }
             return URL(string: t)
         }
         return await download(urls.shuffled(), label: "artist", limit: 8)
@@ -332,7 +355,7 @@ actor ArtistImages {
             URLQueryItem(name: "action", value: "query"), URLQueryItem(name: "format", value: "json"),
             URLQueryItem(name: "generator", value: "search"), URLQueryItem(name: "gsrsearch", value: query),
             URLQueryItem(name: "gsrnamespace", value: "6"), URLQueryItem(name: "gsrlimit", value: String(count)),
-            URLQueryItem(name: "prop", value: "imageinfo"), URLQueryItem(name: "iiprop", value: "url|size"),
+            URLQueryItem(name: "prop", value: "imageinfo"), URLQueryItem(name: "iiprop", value: "url|size|extmetadata"),
             URLQueryItem(name: "iiurlwidth", value: "1280")]
         guard let url = comps.url else { return [] }
         var req = URLRequest(url: url)
@@ -343,7 +366,9 @@ actor ArtistImages {
               let pages = found.query?.pages?.values else { return [] }
         return pages.compactMap { p -> URL? in
             guard let i = p.imageinfo?.first, let t = i.thumburl,
-                  let w = i.width, let h = i.height, w >= 800, w >= h else { return nil }
+                  let w = i.width, let h = i.height, w >= 800, w >= h,
+                  ImageFilter.isOK((p.title ?? "") + " " + (i.extmetadata?["ImageDescription"]?.value ?? ""))
+            else { return nil }
             return URL(string: t)
         }.shuffled()
     }

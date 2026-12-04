@@ -231,12 +231,12 @@ struct MPCDisplayView: View {
                 }
             }
             // hurtige værdier: tæller, tid, vu og track-bar – kun når et tegn/en blok/en prik skifter
-            LCDLiveLayer(counter: LCDFont.fit(formatTime(meter.position), 7),
-                         time: LCDFont.fit(timeText, 14),
-                         vuL: vuCount(SpectrumAnalyzer.bands),
-                         vuR: vuCount(SpectrumAnalyzer.bands + 1),
-                         progressDots: progressDots,
-                         colors: colors).equatable()
+            // tre selvstændige lag, så hvert kun tegnes om når netop dets indhold skifter:
+            // tæller/tid (1 gang i sekundet), l/r-blokke og track-baren (ét felt ad gangen)
+            LCDClockLayer(counter: LCDFont.fit(formatTime(meter.position), 7),
+                          time: LCDFont.fit(timeText, 14), colors: colors).equatable()
+            LCDMeterLayer(vuL: vuHeld.0, vuR: vuHeld.1, colors: colors).equatable()
+            LCDProgressLayer(cells: progressCells, colors: colors).equatable()
             seekArea
         }
         .frame(width: Self.width, height: Self.height, alignment: .topLeading)
@@ -279,16 +279,32 @@ struct MPCDisplayView: View {
         ]
     }
 
+    /// som på en mpc er lcd'et lidt langsomt: L/R opdateres kun 12 gange i sekundet (holdes imellem)
+    static let vuRate: Double = 12
+    @State private var vuSampler = VUSampler()
+
+    private var vuHeld: (Int, Int) {
+        let tick = Int(Date().timeIntervalSinceReferenceDate * Self.vuRate)
+        if tick != vuSampler.tick {
+            vuSampler.tick = tick
+            vuSampler.l = vuCount(SpectrumAnalyzer.bands)
+            vuSampler.r = vuCount(SpectrumAnalyzer.bands + 1)
+        }
+        if player.state != .playing { vuSampler.l = 0; vuSampler.r = 0 }
+        return (vuSampler.l, vuSampler.r)
+    }
+
     private func vuCount(_ i: Int) -> Int {
         let s = meter.spectrum
         guard s.count > i, player.state == .playing else { return 0 }
         return max(0, min(Self.vuBlocks, Int((Float(Self.vuBlocks) * s[i]).rounded())))
     }
 
-    private var progressDots: Int {
+    /// track-baren går et helt felt frem ad gangen
+    private var progressCells: Int {
         guard player.duration > 0, !player.isLive else { return 0 }
         let f = min(1, max(0, meter.position / player.duration))
-        return Int(Double(LCDGrid.cols * 5) * f)
+        return Int(Double(LCDGrid.cols) * f)
     }
 
     /// track-baren: klik/træk for at spole
@@ -378,6 +394,13 @@ struct MPCDisplayView: View {
     }
 }
 
+/// holder L/R-værdierne mellem lcd-opdateringerne
+final class VUSampler {
+    var tick = -1
+    var l = 0
+    var r = 0
+}
+
 struct LCDLine: Equatable {
     var col: Int
     var row: Int
@@ -411,17 +434,13 @@ private struct LCDTextLayer: View, Equatable {
             drawLit(ctx, p, colors)
         }
         .allowsHitTesting(false)
-        .drawingGroup()
     }
 }
 
-/// tæller, tid, L/R og track-bar
-private struct LCDLiveLayer: View, Equatable {
+/// tæller og tid
+private struct LCDClockLayer: View, Equatable {
     var counter: String
     var time: String
-    var vuL: Int
-    var vuR: Int
-    var progressDots: Int
     var colors: LCDColors
 
     var body: some View {
@@ -429,21 +448,43 @@ private struct LCDLiveLayer: View, Equatable {
             var p = Path()
             LCDGrid.addBigText(&p, counter, col: MPCDisplayView.leftCol, row: 0)
             LCDGrid.addText(&p, time, col: MPCDisplayView.leftCol, row: 3)
+            drawLit(ctx, p, colors)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// L/R-blokkene
+private struct LCDMeterLayer: View, Equatable {
+    var vuL: Int
+    var vuR: Int
+    var colors: LCDColors
+
+    var body: some View {
+        Canvas { ctx, _ in
+            var p = Path()
             LCDGrid.addText(&p, "L " + String(repeating: LCDFont.block, count: vuL), col: MPCDisplayView.rightCol, row: 0)
             LCDGrid.addText(&p, "R " + String(repeating: LCDFont.block, count: vuR), col: MPCDisplayView.rightCol, row: 1)
-            // linje 7: prikkerne tændes felt for felt (mellemrummene forbliver mørke)
-            for k in 0..<max(0, progressDots) {
-                let col = k / 5, rx = k % 5
-                for ry in 5...6 {
-                    p.addRect(CGRect(x: LCDGrid.x(col) + CGFloat(rx) * LCDGrid.dot,
-                                     y: LCDGrid.y(7) + CGFloat(ry) * LCDGrid.dot,
-                                     width: LCDGrid.dotSize, height: LCDGrid.dotSize))
-                }
+            drawLit(ctx, p, colors)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// linje 7: track-baren, et helt felt (5 prikker) ad gangen; mellemrummene forbliver mørke
+private struct LCDProgressLayer: View, Equatable {
+    var cells: Int
+    var colors: LCDColors
+
+    var body: some View {
+        Canvas { ctx, _ in
+            var p = Path()
+            for col in 0..<max(0, min(LCDGrid.cols, cells)) {
+                for ry in 5...6 { LCDGrid.addDotRow(&p, col: col, row: LCDGrid.rows - 1, ry: ry) }
             }
             drawLit(ctx, p, colors)
         }
         .allowsHitTesting(false)
-        .drawingGroup()
     }
 }
 

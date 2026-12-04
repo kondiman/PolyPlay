@@ -312,7 +312,7 @@ private struct BraunKeyStyle: ButtonStyle {
 
 // MARK: - konsol-knapper: firkantede hætter i hård plast, samlet i en bank, lyser indefra
 
-enum KeyGlow { case off, green, amber, red }
+enum KeyGlow { case off, green, amber, orange, red }
 
 struct ConsoleKeyItem {
     var symbol: String
@@ -325,8 +325,10 @@ struct ConsoleKeyItem {
 
 struct KeyBank: View {
     var items: [ConsoleKeyItem]
-    static let capW: CGFloat = 54
-    static let capH: CGFloat = 46
+    // 10 % højere end før; bredden er hvad der er plads til, når transport flugter med album-stregen
+    // og shuffle/repeat med track-længderne
+    static let capW: CGFloat = 55
+    static let capH: CGFloat = 51
     static let gap: CGFloat = 3
 
     var body: some View {
@@ -405,7 +407,7 @@ private struct ConsoleKeyStyle: ButtonStyle {
                 Rectangle().fill(Color.black.opacity(0.25)).frame(height: 1.2)
             }
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
+                .font(.system(size: 15.5, weight: .bold))
                 .foregroundColor(symbolColor(lit))
                 .offset(y: 1)
         }
@@ -433,6 +435,7 @@ private struct ConsoleKeyStyle: ButtonStyle {
                                                 startPoint: .top, endPoint: .bottom))
         case .green: return AnyShapeStyle(radial(0xeefbdf, 0xbfe39f, 0x7fae62))
         case .amber: return AnyShapeStyle(radial(0xfff4d6, 0xf6cf7c, 0xcf9636))
+        case .orange: return AnyShapeStyle(radial(0xffe7d0, 0xffa95a, 0xe06a1e))
         case .red: return AnyShapeStyle(radial(0xffe1da, 0xf39582, 0xc4452f))
         }
     }
@@ -442,6 +445,7 @@ private struct ConsoleKeyStyle: ButtonStyle {
         case .off: return Color(hex: 0x3a3c3b)
         case .green: return Color(hex: 0x203018)
         case .amber: return Color(hex: 0x3e2b0c)
+        case .orange: return Color(hex: 0x40200a)
         case .red: return Color(hex: 0x3d1209)
         }
     }
@@ -451,6 +455,7 @@ private struct ConsoleKeyStyle: ButtonStyle {
         case .off: return .clear
         case .green: return Color(hex: 0xa9e07f).opacity(0.55)
         case .amber: return Color(hex: 0xffc95e).opacity(0.55)
+        case .orange: return Color(hex: 0xff9a3c).opacity(0.6)
         case .red: return Color(hex: 0xff8a70).opacity(0.6)
         }
     }

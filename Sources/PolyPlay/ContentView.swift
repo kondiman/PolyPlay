@@ -158,9 +158,9 @@ struct ContentView: View {
             // shuffle/repeat: højre kant flugter med track-længderne nedenunder
             KeyBank(items: [
                 ConsoleKeyItem(symbol: "shuffle", label: "shuffle",
-                               glow: player.shuffle && !v ? .green : .off, disabled: v) { player.shuffle.toggle() },
+                               glow: player.shuffle && !v ? .amber : .off, disabled: v) { player.shuffle.toggle() },
                 ConsoleKeyItem(symbol: "repeat", label: "repeat",
-                               glow: player.repeatAll && !v ? .green : .off, disabled: v) { player.repeatAll.toggle() }
+                               glow: player.repeatAll && !v ? .amber : .off, disabled: v) { player.repeatAll.toggle() }
             ])
         }
     }

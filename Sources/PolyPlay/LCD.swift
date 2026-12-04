@@ -67,6 +67,7 @@ enum LCDFont {
             .replacingOccurrences(of: "ø", with: "o").replacingOccurrences(of: "Ø", with: "O")
             .replacingOccurrences(of: "ß", with: "ss").replacingOccurrences(of: "–", with: "-")
             .replacingOccurrences(of: "—", with: "-").replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: "…", with: "...").replacingOccurrences(of: "−", with: "-")
         t = t.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
         return String(t.map { glyphs[$0] != nil ? $0 : "?" })
     }

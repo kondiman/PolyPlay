@@ -147,6 +147,7 @@ struct ClassicDisplayView: View {
         .frame(width: 150, height: 150)
         .offset(x: -1, y: -1)
         .contentShape(Rectangle())
+        .onTapGesture(count: 2) { VisualsController.shared.fullscreenNow() }
         .onTapGesture { VisualsController.shared.startManual() }
         .accessibilityLabel("cover · click for visuals")
     }

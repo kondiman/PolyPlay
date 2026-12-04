@@ -45,6 +45,14 @@ final class VisualsController: ObservableObject {
         start(.window)
     }
 
+    /// ⌘F eller dobbeltklik på coveret: direkte i fuld skærm
+    func fullscreenNow() {
+        guard canRun else { return }
+        if mode == .fullscreen { return }
+        if mode == .off { start(.window) }
+        enterFullscreen()
+    }
+
     private var canRun: Bool {
         guard let player else { return false }
         return player.state == .playing && !(video?.isActive ?? false)
@@ -127,6 +135,7 @@ struct VisualsScreen: View {
         VisualsLayerView(engine: engine)
             .background(Color.black)
             .contentShape(Rectangle())
+            .onTapGesture(count: 2) { VisualsController.shared.fullscreenNow() }
             .onTapGesture { VisualsController.shared.stop() }
     }
 }

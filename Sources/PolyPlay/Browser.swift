@@ -94,6 +94,13 @@ final class Browser: ObservableObject {
     }
 
     private func handle(_ e: NSEvent) -> Bool {
+        // ⌘F uden film: visuals i fuld skærm med det samme (også hvis de kører i vinduet)
+        let isCmdF = e.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command]
+            && e.charactersIgnoringModifiers?.lowercased() == "f"
+        if isCmdF, !(video?.isActive ?? false) {
+            VisualsController.shared.fullscreenNow()
+            return true
+        }
         // visuals kører: første tast lukker dem bare (og gør ikke andet)
         if VisualsController.shared.mode != .off {
             VisualsController.shared.stop()

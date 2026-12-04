@@ -72,7 +72,7 @@ open "build/PolyPlay.app"
 
 Abstrakte, monokrome og lidt dystopiske visuals af kunstneren (sort-hvid, bloom, knuste sorte), koblet til musikken (Core Image på grafikkortet). Ingen tekst – kun billedet.
 
-- **starter af sig selv** når musikken spiller og Mac'en ikke er rørt: efter **2 min** i playerens vindue, efter **5 min** i fuld skærm. **Klik på coveret** starter dem med det samme. Enhver tast, klik eller musebevægelse stopper dem.
+- **starter af sig selv** når musikken spiller og Mac'en ikke er rørt: efter **2 min** i playerens vindue, efter **5 min** i fuld skærm. **Klik på coveret** starter dem i vinduet; **dobbeltklik på coveret** eller **⌘F** går direkte i fuld skærm. Enhver tast, klik eller musebevægelse stopper dem.
 - **billeder af kunstneren:** coveret, billederne fra nummerets (eller albummets) side på Wikipedia, koncertfotos fra albummets tid (Wikimedia Commons) og udgivelser fra samme periode (Apples musikdatabase).
 - **greb fra videoredigering:** langsom push-in og lange dissolves · dobbelteksponering af to billeder · sort-hvid med høj kontrast og lysglimt på slaget · monotone i kold sort-blå/grå med fokus-træk på slaget · diptykon i 2.35:1 med klip på takten · ude af kontekst: små udsnit forstørret op, nyt udsnit på hvert slag · grafiske brud: hårde sorte/hvide bjælker på slaget · let signal-glitch (kun i hård musik). Ingen bøjning af billedet.
 - **kobling til lyden:** stortrommen findes af bassen; diskanten giver korn; tempo og energi vælger greb (rolig musik: dissolves og dobbelteksponering; hård musik: kontrast, klip og glitch). Sceneskift hver anden takt med et koldt, hvidt flash.

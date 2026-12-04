@@ -813,7 +813,27 @@ final class Player: NSObject, ObservableObject {
     }
 
     fileprivate func setStreamTitle(_ s: String) {
-        streamTitle = s.lowercased()
+        let title = s.lowercased()
+        guard title != streamTitle else { return }
+        streamTitle = title
+        fetchStreamCover(for: s)
+    }
+
+    /// streams sender som regel "kunstner - titel": slå sangen op og vis coveret
+    private func fetchStreamCover(for raw: String) {
+        artwork = nil
+        let parts = raw.components(separatedBy: " - ")
+        guard parts.count >= 2 else { return }
+        let artist = parts[0].trimmingCharacters(in: .whitespaces)
+        let title = parts.dropFirst().joined(separator: " - ").trimmingCharacters(in: .whitespaces)
+        guard !artist.isEmpty, !title.isEmpty else { return }
+        let wanted = streamTitle
+        Task { [weak self] in
+            let data = await CoverFetcher.shared.songCover(artist: artist, title: title)
+            guard let self, self.source == .stream, self.streamTitle == wanted,
+                  let data, let img = NSImage(data: data) else { return }
+            self.artwork = img
+        }
     }
 
     static func describe(url: URL, rate: Double, channels: Int, duration: Double,

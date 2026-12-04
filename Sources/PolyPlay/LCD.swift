@@ -261,7 +261,7 @@ struct MPCDisplayView: View {
             cover.offset(x: 16, y: 16)
             GhostGrid(color: colors.ghost).equatable()
             // faste tekster: tegnes kun om når de ændrer sig
-            LCDTextLayer(lines: staticLines, colors: colors, block: true).equatable()
+            LCDTextLayer(lines: staticLines, colors: colors).equatable()
             // lange stream-titler ruller tegn for tegn hen over de store felter
             if let roll = rollingTitle {
                 TimelineView(.periodic(from: Date(), by: Self.rollStep)) { tl in
@@ -476,8 +476,8 @@ private struct LCDTextLayer: View, Equatable {
             }
             var lit = LCDDots(), cut = LCDDots()
             for l in lines {
-                // store tegn (tæller/titel) står inverteret i blokken
-                if l.big { LCDGrid.addBigText(&cut, l.text, col: l.col, row: l.row) }
+                if l.big && block { LCDGrid.addBigText(&cut, l.text, col: l.col, row: l.row) }   // inverteret
+                else if l.big { LCDGrid.addBigText(&lit, l.text, col: l.col, row: l.row) }
                 else { LCDGrid.addText(&lit, l.text, col: l.col, row: l.row) }
             }
             drawLit(ctx, lit, colors)
@@ -495,10 +495,9 @@ private struct LCDClockLayer: View, Equatable {
 
     var body: some View {
         Canvas { ctx, _ in
-            var cut = LCDDots(), p = LCDDots()
-            LCDGrid.addBigText(&cut, counter, col: MPCDisplayView.leftCol, row: 0)
+            var p = LCDDots()
+            LCDGrid.addBigText(&p, counter, col: MPCDisplayView.leftCol, row: 0)
             LCDGrid.addText(&p, time, col: MPCDisplayView.leftCol, row: 3)
-            cut.fill(ctx, colors.bg)        // inverteret i blokken
             drawLit(ctx, p, colors)
         }
         .allowsHitTesting(false)

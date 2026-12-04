@@ -43,6 +43,58 @@ actor CoverFetcher {
         return result
     }
 
+    /// streams: cover ud fra "kunstner - titel" (sangsøgning). Huskes kun mens appen kører.
+    private var songCache: [String: Data?] = [:]
+
+    func songCover(artist: String, title: String) async -> Data? {
+        let key = Self.normalize(artist) + "|" + Self.normalize(title)
+        if let hit = songCache[key] { return hit }
+        let data = await Self.downloadSong(artist: artist, title: title)
+        songCache[key] = .some(data)
+        return data
+    }
+
+    private static func downloadSong(artist: String, title: String) async -> Data? {
+        var comps = URLComponents(string: "https://itunes.apple.com/search")!
+        comps.queryItems = [
+            URLQueryItem(name: "term", value: "\(artist) \(title)"),
+            URLQueryItem(name: "entity", value: "song"),
+            URLQueryItem(name: "media", value: "music"),
+            URLQueryItem(name: "limit", value: "10")
+        ]
+        guard let url = comps.url,
+              let res = try? await URLSession.shared.data(from: url),
+              (res.1 as? HTTPURLResponse)?.statusCode == 200,
+              let found = try? JSONDecoder().decode(SongResult.self, from: res.0)
+        else { return nil }
+        let wantArtist = normalize(artist), wantTitle = normalize(title)
+        var best: (score: Int, art: String)?
+        for item in found.results {
+            guard let art = item.artworkUrl100 else { continue }
+            let ar = normalize(item.artistName ?? ""), tr = normalize(item.trackName ?? "")
+            let artistScore = ar == wantArtist ? 3 : ((!ar.isEmpty && (ar.contains(wantArtist) || wantArtist.contains(ar))) ? 1 : 0)
+            guard artistScore > 0 else { continue }          // kunstneren skal passe
+            let titleScore = tr == wantTitle ? 3 : ((!tr.isEmpty && (tr.contains(wantTitle) || wantTitle.contains(tr))) ? 1 : 0)
+            let score = artistScore + titleScore
+            if best == nil || score > best!.score { best = (score, art) }
+        }
+        guard let pick = best,
+              let imgURL = URL(string: pick.art.replacingOccurrences(of: "100x100bb", with: "600x600bb")),
+              let got = try? await URLSession.shared.data(from: imgURL),
+              (got.1 as? HTTPURLResponse)?.statusCode == 200, !got.0.isEmpty
+        else { return nil }
+        return got.0
+    }
+
+    private struct SongResult: Decodable {
+        let results: [Item]
+        struct Item: Decodable {
+            let artistName: String?
+            let trackName: String?
+            let artworkUrl100: String?
+        }
+    }
+
     private static func key(_ artist: String, _ album: String) -> String {
         let s = normalize(artist) + "|" + normalize(album)
         return SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32).description

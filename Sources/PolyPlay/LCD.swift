@@ -80,6 +80,28 @@ enum LCDFont {
     }
 }
 
+// MARK: - prikker
+
+/// prikkerne samles som rektangler og fyldes hver for sig.
+/// (én stor sti med tusindvis af små firkanter gav på nogle Macs en lys vandret streg,
+/// når kantudjævningen "løb sammen" mellem prikrækkerne – fx i L/R-meteret ved bas)
+struct LCDDots {
+    var rects: [CGRect] = []
+    mutating func addRect(_ r: CGRect) { rects.append(r) }
+
+    /// samlet sti (kun til glødet, hvor små unøjagtigheder ikke ses)
+    var path: Path {
+        var p = Path()
+        p.addRects(rects)
+        return p
+    }
+
+    func fill(_ ctx: GraphicsContext, _ color: Color) {
+        let shading = GraphicsContext.Shading.color(color)
+        for r in rects { ctx.fill(Path(r), with: shading) }
+    }
+}
+
 // MARK: - lcd-gitteret
 
 struct LCDGrid {
@@ -96,7 +118,7 @@ struct LCDGrid {
     static func y(_ row: Int) -> CGFloat { y0 + CGFloat(row) * line }
 
     /// lille tekst: ét tegn pr. felt
-    static func addText(_ p: inout Path, _ s: String, col: Int, row: Int) {
+    static func addText(_ p: inout LCDDots, _ s: String, col: Int, row: Int) {
         for (i, ch) in s.enumerated() {
             guard let g = LCDFont.glyphs[ch] else { continue }
             let ox = x(col + i), oy = y(row)
@@ -111,7 +133,7 @@ struct LCDGrid {
     }
 
     /// dobbelt størrelse (tæller og titel): fylder to linjer, to felter pr. tegn
-    static func addBigText(_ p: inout Path, _ s: String, col: Int, row: Int) {
+    static func addBigText(_ p: inout LCDDots, _ s: String, col: Int, row: Int) {
         let pitch: CGFloat = 4, size: CGFloat = 3.36
         let ox0 = x(col), oy = y(row) + 2.2
         for (i, ch) in s.enumerated() {
@@ -128,7 +150,7 @@ struct LCDGrid {
     }
 
     /// én prikrække (5 prikker) i et felt
-    static func addDotRow(_ p: inout Path, col: Int, row: Int, ry: Int) {
+    static func addDotRow(_ p: inout LCDDots, col: Int, row: Int, ry: Int) {
         let oy = y(row) + CGFloat(ry) * dot
         for rx in 0..<5 {
             p.addRect(CGRect(x: x(col) + CGFloat(rx) * dot, y: oy, width: dotSize, height: dotSize))
@@ -409,15 +431,16 @@ struct LCDLine: Equatable {
 }
 
 /// tænd prikkerne for en sti, med et svagt glød
-private func drawLit(_ ctx: GraphicsContext, _ path: Path, _ colors: LCDColors) {
+private func drawLit(_ ctx: GraphicsContext, _ dots: LCDDots, _ colors: LCDColors) {
     if colors.glow > 0.01 {
+        let path = dots.path
         ctx.drawLayer { l in
             l.addFilter(.blur(radius: 1.6))
             l.opacity = colors.glow
             l.fill(path, with: .color(colors.on))
         }
     }
-    ctx.fill(path, with: .color(colors.on))
+    dots.fill(ctx, colors.on)
 }
 
 /// faste tekstlinjer (titel, kunstner, album, næste, format)
@@ -426,7 +449,7 @@ private struct LCDTextLayer: View, Equatable {
     var colors: LCDColors
     var body: some View {
         Canvas { ctx, _ in
-            var p = Path()
+            var p = LCDDots()
             for l in lines {
                 if l.big { LCDGrid.addBigText(&p, l.text, col: l.col, row: l.row) }
                 else { LCDGrid.addText(&p, l.text, col: l.col, row: l.row) }
@@ -445,7 +468,7 @@ private struct LCDClockLayer: View, Equatable {
 
     var body: some View {
         Canvas { ctx, _ in
-            var p = Path()
+            var p = LCDDots()
             LCDGrid.addBigText(&p, counter, col: MPCDisplayView.leftCol, row: 0)
             LCDGrid.addText(&p, time, col: MPCDisplayView.leftCol, row: 3)
             drawLit(ctx, p, colors)
@@ -462,10 +485,12 @@ private struct LCDMeterLayer: View, Equatable {
 
     var body: some View {
         Canvas { ctx, _ in
-            var p = Path()
+            var p = LCDDots()
             LCDGrid.addText(&p, "L " + String(repeating: LCDFont.block, count: vuL), col: MPCDisplayView.rightCol, row: 0)
             LCDGrid.addText(&p, "R " + String(repeating: LCDFont.block, count: vuR), col: MPCDisplayView.rightCol, row: 1)
-            drawLit(ctx, p, colors)
+            // ingen glød her: når L og R er fuldt tændte (fx ved bas) løb glødet sammen i mellemrummet
+            // mellem de to rækker og tegnede en lys streg
+            p.fill(ctx, colors.on)
         }
         .allowsHitTesting(false)
     }
@@ -478,7 +503,7 @@ private struct LCDProgressLayer: View, Equatable {
 
     var body: some View {
         Canvas { ctx, _ in
-            var p = Path()
+            var p = LCDDots()
             for col in 0..<max(0, min(LCDGrid.cols, cells)) {
                 for ry in 5...6 { LCDGrid.addDotRow(&p, col: col, row: LCDGrid.rows - 1, ry: ry) }
             }
@@ -493,7 +518,7 @@ private struct GhostGrid: View, Equatable {
     var color: Color
     var body: some View {
         Canvas { ctx, _ in
-            var p = Path()
+            var p = LCDDots()
             for row in 0..<(LCDGrid.rows - 1) {
                 for col in 0..<LCDGrid.cols {
                     if row < 2 && col < 45 { continue }   // under den store tekst
@@ -504,7 +529,7 @@ private struct GhostGrid: View, Equatable {
             for col in 0..<LCDGrid.cols {
                 for ry in 5...6 { LCDGrid.addDotRow(&p, col: col, row: LCDGrid.rows - 1, ry: ry) }
             }
-            ctx.fill(p, with: .color(color))
+            p.fill(ctx, color)
         }
         .allowsHitTesting(false)
         .drawingGroup()

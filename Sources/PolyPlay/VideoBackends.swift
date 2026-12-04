@@ -252,7 +252,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     }
 
     func setEQ(_ gains: [Float]) {
-        guard let eq, gains.count == 10 else { return }
+        guard let eq, gains.count == EQSettings.bandCount else { return }
         gains.withUnsafeBufferPointer { pd_eq_set(eq, $0.baseAddress) }
     }
 

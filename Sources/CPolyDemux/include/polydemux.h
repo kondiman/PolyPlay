@@ -86,7 +86,7 @@ void pd_set_skip(PDHandle *h, int level);
 int pd_frame_to_nv12(PDHandle *h, uint8_t *y, int ystride, uint8_t *uv, int uvstride, int width, int height);
 
 // ---------------------------------------------------------------------------
-// 10-bånds EQ (peaking-filtre) til float stereo interleaved
+// 16-bånds EQ (peaking-filtre) til float stereo interleaved; gains = 16 værdier i dB
 
 typedef struct PDEq PDEq;
 

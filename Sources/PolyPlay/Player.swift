@@ -13,6 +13,14 @@ enum PlayState { case stopped, playing, paused }
 
 final class SpectrumAnalyzer: @unchecked Sendable {
     static let bands = 32
+    /// spektrum + to ekstra værdier til sidst: niveau venstre og højre (0...1), til lcd'ets L/R-meter
+    static let outputs = bands + 2
+
+    /// spidsværdi -> 0...1 over de øverste 40 dB
+    static func level(_ peak: Float) -> Float {
+        guard peak > 0.00001 else { return 0 }
+        return min(1, max(0, (20 * log10(peak) + 40) / 40))
+    }
     private let n = 1024
     private let log2n: vDSP_Length = 10
     private let setup: FFTSetup
@@ -51,24 +59,30 @@ final class SpectrumAnalyzer: @unchecked Sendable {
         let count = min(frames, n)
         let start = frames - count          // brug de nyeste samples
         var mono = [Float](repeating: 0, count: n)
+        var peakL: Float = 0, peakR: Float = 0
         if stride > 1 {
             let p = ch[0]
             for i in 0..<count {
                 var sum: Float = 0
                 for c in 0..<channels { sum += p[(start + i) * stride + c] }
                 mono[i] = sum / Float(channels)
+                peakL = max(peakL, abs(p[(start + i) * stride]))
+                peakR = max(peakR, abs(p[(start + i) * stride + min(1, channels - 1)]))
             }
         } else {
             for c in 0..<channels {
                 let p = ch[c]
-                for i in 0..<count { mono[i] += p[start + i] / Float(channels) }
+                var pk: Float = 0
+                for i in 0..<count { mono[i] += p[start + i] / Float(channels); pk = max(pk, abs(p[start + i])) }
+                if c == 0 { peakL = pk }
+                if c == min(1, channels - 1) { peakR = pk }
             }
         }
-        return analyze(mono: mono, rate: buffer.format.sampleRate)
+        return analyze(mono: mono, rate: buffer.format.sampleRate, levels: (peakL, peakR))
     }
 
     /// kernen: n mono-samples ind, bånd 0...1 ud
-    func analyze(mono samples: [Float], rate: Double) -> [Float]? {
+    func analyze(mono samples: [Float], rate: Double, levels: (Float, Float)) -> [Float]? {
         guard rate > 0, samples.count >= n else { return nil }
         if rate != edgesForRate { makeEdges(rate) }
         var windowed = [Float](repeating: 0, count: n)
@@ -103,6 +117,8 @@ final class SpectrumAnalyzer: @unchecked Sendable {
             let db = 10 * log10(m + 1e-12)
             out[b] = min(1, max(0, (db - 8) / 46))
         }
+        out.append(Self.level(levels.0))
+        out.append(Self.level(levels.1))
         return out
     }
 }
@@ -159,6 +175,7 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, numberFrame
     let count = min(frames, n)
     let start = frames - count
     var mono = [Float](repeating: 0, count: n)
+    var peakL: Float = 0, peakR: Float = 0
     if ctx.interleaved {
         let ch = ctx.channels
         let p = ptrs[0]
@@ -166,14 +183,19 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, numberFrame
             var sum: Float = 0
             for c in 0..<ch { sum += p[(start + i) * ch + c] }
             mono[i] = sum / Float(ch)
+            peakL = max(peakL, abs(p[(start + i) * ch]))
+            peakR = max(peakR, abs(p[(start + i) * ch + min(1, ch - 1)]))
         }
     } else {
         let k = Float(ptrs.count)
-        for p in ptrs {
-            for i in 0..<count { mono[i] += p[start + i] / k }
+        for (c, p) in ptrs.enumerated() {
+            var pk: Float = 0
+            for i in 0..<count { mono[i] += p[start + i] / k; pk = max(pk, abs(p[start + i])) }
+            if c == 0 { peakL = pk }
+            if c == min(1, ptrs.count - 1) { peakR = pk }
         }
     }
-    if let bands = ctx.analyzer.analyze(mono: mono, rate: ctx.sampleRate) {
+    if let bands = ctx.analyzer.analyze(mono: mono, rate: ctx.sampleRate, levels: (peakL, peakR)) {
         ctx.sink(bands)
     }
 }
@@ -206,7 +228,7 @@ func makeSpectrumMix(for track: AVAssetTrack, sink: @escaping @Sendable ([Float]
 @MainActor
 final class Meter: ObservableObject {
     @Published var position: Double = 0
-    @Published var spectrum = [Float](repeating: 0, count: SpectrumAnalyzer.bands)
+    @Published var spectrum = [Float](repeating: 0, count: SpectrumAnalyzer.outputs)
 }
 
 // MARK: - afspiller
@@ -226,7 +248,7 @@ final class Player: NSObject, ObservableObject {
     @Published private(set) var formatInfo2 = ""
     @Published private(set) var streamTitle = ""
     @Published private(set) var artwork: NSImage?
-    private(set) var spectrum = [Float](repeating: 0, count: SpectrumAnalyzer.bands) {
+    private(set) var spectrum = [Float](repeating: 0, count: SpectrumAnalyzer.outputs) {
         didSet { meter.spectrum = spectrum }
     }
     @Published private(set) var errorText: String?
@@ -250,7 +272,7 @@ final class Player: NSObject, ObservableObject {
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     /// 10-bånds EQ mellem afspiller og mixer
-    private let eqUnit = AVAudioUnitEQ(numberOfBands: 10)
+    private let eqUnit = AVAudioUnitEQ(numberOfBands: EQSettings.bandCount)
     private var eqSub: AnyCancellable?
     private var file: AVAudioFile?
     private var seekFrame: AVAudioFramePosition = 0
@@ -265,7 +287,7 @@ final class Player: NSObject, ObservableObject {
     private var avPlayer: AVPlayer?
     private var avItem: AVPlayerItem?
     private var avTapAttached = false
-    private var spectrumTarget = [Float](repeating: 0, count: SpectrumAnalyzer.bands)
+    private var spectrumTarget = [Float](repeating: 0, count: SpectrumAnalyzer.outputs)
     private var avLive = false
     private var avStart = Date()
     private var avStatusObs: NSKeyValueObservation?
@@ -285,7 +307,7 @@ final class Player: NSObject, ObservableObject {
             let b = eqUnit.bands[i]
             b.filterType = .parametric
             b.frequency = f
-            b.bandwidth = 1.0
+            b.bandwidth = 0.8
             b.gain = 0
             b.bypass = false
         }
@@ -763,10 +785,10 @@ final class Player: NSObject, ObservableObject {
         return "track \(index + 1) of \(queue.count)"
     }
 
-    /// "3 of 11" (står under den lille "track"-etiket i displayet)
-    var trackNumberText: String {
-        guard source == .library, current != nil, !queue.isEmpty else { return "" }
-        return "\(index + 1) of \(queue.count)"
+    /// nummer i køen og antal (lcd'et viser "track 03/11")
+    var trackPosition: (Int, Int)? {
+        guard source == .library, current != nil, !queue.isEmpty else { return nil }
+        return (index + 1, queue.count)
     }
 
     var nextText: String {

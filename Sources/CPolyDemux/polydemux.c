@@ -371,13 +371,13 @@ int pd_frame_to_nv12(PDHandle *h, uint8_t *y, int ystride, uint8_t *uv, int uvst
 }
 
 // ---------------------------------------------------------------------------
-// 10-bånds EQ
+// 16-bånds EQ (31.5 Hz – 16 kHz, 0.6 oktav mellem båndene)
 
-#define PD_EQ_BANDS 10
+#define PD_EQ_BANDS 16
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
-static const double pd_eq_freqs[PD_EQ_BANDS] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
+static double pd_eq_freq(int i) { return 31.5 * pow(2.0, 0.6 * i); }
 
 typedef struct { double b0, b1, b2, a1, a2; int active; } PDBiquad;
 typedef struct { double x1, x2, y1, y2; } PDBiquadState;
@@ -417,13 +417,13 @@ static void pd_eq_update(PDEq *eq) {
         if (g < -12) g = -12;
         eq->current[i] = g;
         PDBiquad *b = &eq->bq[i];
-        double f = pd_eq_freqs[i];
+        double f = pd_eq_freq(i);
         if (fabs(g) < 0.05 || f >= eq->rate * 0.45) { b->active = 0; continue; }
         if (g > maxg) maxg = g;
-        // RBJ peaking-filter, ca. 1 oktav bred
+        // RBJ peaking-filter, ca. 0.8 oktav bred
         double A = pow(10.0, g / 40.0);
         double w0 = 2.0 * M_PI * f / eq->rate;
-        double alpha = sin(w0) / (2.0 * 1.41);
+        double alpha = sin(w0) / (2.0 * 1.8);
         double c = cos(w0);
         double a0 = 1.0 + alpha / A;
         b->b0 = (1.0 + alpha * A) / a0;

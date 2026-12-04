@@ -258,7 +258,7 @@ struct MPCDisplayView: View {
             LCDClockLayer(counter: LCDFont.fit(formatTime(meter.position), 7),
                           time: LCDFont.fit(timeText, 14), colors: colors).equatable()
             LCDMeterLayer(vuL: vuHeld.0, vuR: vuHeld.1, colors: colors).equatable()
-            LCDProgressLayer(cells: progressCells, colors: colors).equatable()
+            LCDProgressLayer(dots: progressDots, colors: colors).equatable()
             seekArea
         }
         .frame(width: Self.width, height: Self.height, alignment: .topLeading)
@@ -302,7 +302,7 @@ struct MPCDisplayView: View {
     }
 
     /// som på en mpc er lcd'et lidt langsomt: L/R opdateres kun 12 gange i sekundet (holdes imellem)
-    static let vuRate: Double = 12
+    static let vuRate: Double = 30
     @State private var vuSampler = VUSampler()
 
     private var vuHeld: (Int, Int) {
@@ -319,14 +319,16 @@ struct MPCDisplayView: View {
     private func vuCount(_ i: Int) -> Int {
         let s = meter.spectrum
         guard s.count > i, player.state == .playing else { return 0 }
-        return max(0, min(Self.vuBlocks, Int((Float(Self.vuBlocks) * s[i]).rounded())))
+        // opløsning i prikkolonner: 5 pr. blok, så den sidste blok kan være delvist tændt
+        let cols = Self.vuBlocks * 5
+        return max(0, min(cols, Int((Float(cols) * s[i]).rounded())))
     }
 
-    /// track-baren går et helt felt frem ad gangen
-    private var progressCells: Int {
+    /// track-baren går en prik frem ad gangen (5 prikker pr. felt; mellemrummene forbliver mørke)
+    private var progressDots: Int {
         guard player.duration > 0, !player.isLive else { return 0 }
         let f = min(1, max(0, meter.position / player.duration))
-        return Int(Double(LCDGrid.cols) * f)
+        return Int(Double(LCDGrid.cols * 5) * f)
     }
 
     /// track-baren: klik/træk for at spole
@@ -479,33 +481,47 @@ private struct LCDClockLayer: View, Equatable {
 
 /// L/R-blokkene
 private struct LCDMeterLayer: View, Equatable {
-    var vuL: Int
+    var vuL: Int        // antal tændte prikkolonner (5 pr. blok)
     var vuR: Int
     var colors: LCDColors
 
     var body: some View {
         Canvas { ctx, _ in
             var p = LCDDots()
-            LCDGrid.addText(&p, "L " + String(repeating: LCDFont.block, count: vuL), col: MPCDisplayView.rightCol, row: 0)
-            LCDGrid.addText(&p, "R " + String(repeating: LCDFont.block, count: vuR), col: MPCDisplayView.rightCol, row: 1)
-            // ingen glød her: når L og R er fuldt tændte (fx ved bas) løb glødet sammen i mellemrummet
-            // mellem de to rækker og tegnede en lys streg
+            let c0 = MPCDisplayView.rightCol
+            LCDGrid.addText(&p, "L", col: c0, row: 0)
+            LCDGrid.addText(&p, "R", col: c0, row: 1)
+            for (row, n) in [(0, vuL), (1, vuR)] {
+                for k in 0..<max(0, n) {
+                    let col = c0 + 2 + k / 5, rx = k % 5
+                    for ry in 0..<7 {
+                        p.addRect(CGRect(x: LCDGrid.x(col) + CGFloat(rx) * LCDGrid.dot,
+                                         y: LCDGrid.y(row) + CGFloat(ry) * LCDGrid.dot,
+                                         width: LCDGrid.dotSize, height: LCDGrid.dotSize))
+                    }
+                }
+            }
             p.fill(ctx, colors.on)
         }
         .allowsHitTesting(false)
     }
 }
 
-/// linje 7: track-baren, et helt felt (5 prikker) ad gangen; mellemrummene forbliver mørke
+/// linje 7: track-baren, prik for prik; mellemrummene mellem felterne forbliver mørke
 private struct LCDProgressLayer: View, Equatable {
-    var cells: Int
+    var dots: Int
     var colors: LCDColors
 
     var body: some View {
         Canvas { ctx, _ in
             var p = LCDDots()
-            for col in 0..<max(0, min(LCDGrid.cols, cells)) {
-                for ry in 5...6 { LCDGrid.addDotRow(&p, col: col, row: LCDGrid.rows - 1, ry: ry) }
+            for k in 0..<max(0, min(LCDGrid.cols * 5, dots)) {
+                let col = k / 5, rx = k % 5
+                for ry in 5...6 {
+                    p.addRect(CGRect(x: LCDGrid.x(col) + CGFloat(rx) * LCDGrid.dot,
+                                     y: LCDGrid.y(LCDGrid.rows - 1) + CGFloat(ry) * LCDGrid.dot,
+                                     width: LCDGrid.dotSize, height: LCDGrid.dotSize))
+                }
             }
             drawLit(ctx, p, colors)
         }

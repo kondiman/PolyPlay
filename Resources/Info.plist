@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Poly Play</string>
+    <string>PolyPlay</string>
     <key>CFBundleDisplayName</key>
-    <string>Poly Play</string>
+    <string>PolyPlay</string>
     <key>CFBundleIdentifier</key>
     <string>dk.polyplay.player</string>
     <key>CFBundleExecutable</key>

@@ -309,3 +309,149 @@ private struct BraunKeyStyle: ButtonStyle {
         .animation(.easeOut(duration: 0.06), value: configuration.isPressed)
     }
 }
+
+// MARK: - konsol-knapper: firkantede hætter i hård plast, samlet i en bank, lyser indefra
+
+enum KeyGlow { case off, green, amber, red }
+
+struct ConsoleKeyItem {
+    var symbol: String
+    var label: String
+    var glow: KeyGlow = .off
+    var flashRed = false        // stop: blinker kort rødt ved tryk
+    var disabled = false
+    var action: () -> Void
+}
+
+struct KeyBank: View {
+    var items: [ConsoleKeyItem]
+    static let capW: CGFloat = 54
+    static let capH: CGFloat = 46
+    static let gap: CGFloat = 3
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: Self.gap) {
+                ForEach(items.indices, id: \.self) { i in
+                    ConsoleKey(item: items[i])
+                }
+            }
+            .padding(Self.gap)
+            .background(RoundedRectangle(cornerRadius: 2).fill(Color(hex: 0x1f201f)))
+            // brønd i fronten
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: 3).fill(Theme.line))
+            .background(RoundedRectangle(cornerRadius: 3).stroke(Color.white, lineWidth: 1).offset(y: 1))
+
+            HStack(spacing: Self.gap) {
+                ForEach(items.indices, id: \.self) { i in
+                    Text(items[i].label)
+                        .font(Theme.font(11))
+                        .foregroundColor(Theme.text)
+                        .fixedSize()
+                        .frame(width: Self.capW)
+                        .opacity(items[i].disabled ? 0.45 : 1)
+                }
+            }
+            .padding(.horizontal, Self.gap + 2)
+        }
+    }
+}
+
+private struct ConsoleKey: View {
+    var item: ConsoleKeyItem
+    @State private var flash = false
+
+    var body: some View {
+        Button {
+            if item.flashRed {
+                flash = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { flash = false }
+            }
+            item.action()
+        } label: {
+            EmptyView()
+        }
+        .buttonStyle(ConsoleKeyStyle(symbol: item.symbol, glow: flash ? .red : item.glow,
+                                     redWhilePressed: item.flashRed))
+        .disabled(item.disabled)
+        .opacity(item.disabled ? 0.45 : 1)
+        .accessibilityLabel(item.label)
+    }
+}
+
+private struct ConsoleKeyStyle: ButtonStyle {
+    var symbol: String
+    var glow: KeyGlow
+    var redWhilePressed: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        let lit: KeyGlow = (pressed && redWhilePressed) ? .red : glow
+        return ZStack {
+            RoundedRectangle(cornerRadius: 1.5).fill(fill(lit))
+            if pressed && lit == .off {
+                RoundedRectangle(cornerRadius: 1.5).fill(Color.black.opacity(0.08))
+            }
+            // hård plast: skarp lys kant foroven, mørk forneden, svag glans
+            VStack(spacing: 0) {
+                Rectangle().fill(Color.white.opacity(pressed ? 0.5 : 0.85)).frame(height: 1.2)
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color.white.opacity(lit == .off ? 0.3 : 0.22))
+                    .frame(height: KeyBank.capH * 0.28)
+                    .padding(.horizontal, 3)
+                    .padding(.top, 2)
+                Spacer(minLength: 0)
+                Rectangle().fill(Color.black.opacity(0.25)).frame(height: 1.2)
+            }
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(symbolColor(lit))
+                .offset(y: 1)
+        }
+        .frame(width: KeyBank.capW, height: KeyBank.capH)
+        .clipShape(RoundedRectangle(cornerRadius: 1.5))
+        .shadow(color: haloColor(lit), radius: lit == .off ? 0 : 6)
+        .offset(y: pressed ? 1 : 0)
+        .contentShape(Rectangle())
+        .animation(.easeOut(duration: 0.08), value: pressed)
+    }
+
+    private func radial(_ a: UInt32, _ b: UInt32, _ c: UInt32) -> RadialGradient {
+        RadialGradient(stops: [.init(color: Color(hex: a), location: 0),
+                               .init(color: Color(hex: b), location: 0.45),
+                               .init(color: Color(hex: c), location: 1)],
+                       center: UnitPoint(x: 0.5, y: 0.45), startRadius: 0, endRadius: 40)
+    }
+
+    private func fill(_ g: KeyGlow) -> AnyShapeStyle {
+        switch g {
+        case .off:
+            return AnyShapeStyle(LinearGradient(stops: [.init(color: Color(hex: 0xecedea), location: 0),
+                                                        .init(color: Color(hex: 0xdfe0dc), location: 0.5),
+                                                        .init(color: Color(hex: 0xcfd0cb), location: 1)],
+                                                startPoint: .top, endPoint: .bottom))
+        case .green: return AnyShapeStyle(radial(0xeefbdf, 0xbfe39f, 0x7fae62))
+        case .amber: return AnyShapeStyle(radial(0xfff4d6, 0xf6cf7c, 0xcf9636))
+        case .red: return AnyShapeStyle(radial(0xffe1da, 0xf39582, 0xc4452f))
+        }
+    }
+
+    private func symbolColor(_ g: KeyGlow) -> Color {
+        switch g {
+        case .off: return Color(hex: 0x3a3c3b)
+        case .green: return Color(hex: 0x203018)
+        case .amber: return Color(hex: 0x3e2b0c)
+        case .red: return Color(hex: 0x3d1209)
+        }
+    }
+
+    private func haloColor(_ g: KeyGlow) -> Color {
+        switch g {
+        case .off: return .clear
+        case .green: return Color(hex: 0xa9e07f).opacity(0.55)
+        case .amber: return Color(hex: 0xffc95e).opacity(0.55)
+        case .red: return Color(hex: 0xff8a70).opacity(0.6)
+        }
+    }
+}

@@ -29,7 +29,7 @@ let package = Package(
             dependencies: ["CPolyDemux"],
             path: "Sources/PolyPlay",
             linkerSettings: [
-                // dylibs ligger i Poly Play.app/Contents/Frameworks
+                // dylibs ligger i PolyPlay.app/Contents/Frameworks
                 .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]
         )

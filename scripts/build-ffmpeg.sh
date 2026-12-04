@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bygger et MEGET lille udsnit af FFmpeg (LGPL) til poly play:
+# Bygger et MEGET lille udsnit af FFmpeg (LGPL) til polyplay:
 #   - mkv-demuxer (åbner .mkv)
 #   - lyd-dekodere til typiske film-lydspor (AAC, AC-3, E-AC-3, DTS, TrueHD, FLAC, Opus …)
 #   - hevc/h264 software-afkodere: bruges KUN når Macen ikke har hardware til filen

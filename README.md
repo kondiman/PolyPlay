@@ -20,17 +20,17 @@ En lille, enkel musikafspiller til macOS. Peg den på din musikmappe, browse kun
 
 1. Opret et nyt repo og læg hele denne mappe i det (husk den skjulte mappe `.github`).
 2. Push til `main`. Fanen **Actions** bygger automatisk appen. Første gang tager det 10–15 min, fordi FFmpeg-udsnittet bygges; derefter genbruges det (3–5 min).
-3. Åbn den færdige kørsel og hent **PolyPlay** under *Artifacts*. Det er en zip med `Poly Play.app`.
+3. Åbn den færdige kørsel og hent **PolyPlay** under *Artifacts*. Det er en zip med `PolyPlay.app`.
 4. Vil du have en rigtig download-side: lav et tag, fx `git tag v1.0 && git push --tags`, så bliver zip'en lagt på en GitHub Release.
 
 ## Første gang du åbner den
 
 Appen er ikke signeret med et Apple-udviklercertifikat, så macOS siger måske, at den "ikke kan åbnes":
 
-- Træk `Poly Play.app` over i **Programmer**.
+- Træk `PolyPlay.app` over i **Programmer**.
 - Højreklik → **Åbn** → **Åbn**. Kun første gang.
 - Hvis macOS stadig siger nej: *Systemindstillinger → Anonymitet og sikkerhed → Åbn alligevel*.
-  Eller i Terminal: `xattr -dr com.apple.quarantine "/Applications/Poly Play.app"`
+  Eller i Terminal: `xattr -dr com.apple.quarantine "/Applications/PolyPlay.app"`
 
 ## Brug
 
@@ -63,5 +63,5 @@ Med Xcode eller Command Line Tools installeret:
 
 ```bash
 bash scripts/bundle.sh
-open "build/Poly Play.app"
+open "build/PolyPlay.app"
 ```

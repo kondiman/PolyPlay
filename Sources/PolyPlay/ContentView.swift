@@ -46,7 +46,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     controls
                     if !video.isActive {
-                        HLine().padding(.top, 14)
+                        HLine().padding(.top, 24)
                         LibraryPane(browser: browser)
                             .padding(.top, 20)
                             .transition(.opacity)
@@ -113,42 +113,45 @@ struct ContentView: View {
 
     // MARK: tangenter
 
-    private static let keyWidth: CGFloat = 56
-
+    /// tangentbankerne: open til venstre, transport fra det store tal i displayet, så shuffle/repeat
     private var controls: some View {
         let v = video.isActive
-        let w = Self.keyWidth
-        return HStack(alignment: .top, spacing: 12) {
-            // i filmtilstand: forrige/næste spoler 10 s
-            BraunKey(symbol: "backward.end.fill", label: v ? "−10 s" : "prev", width: w) {
-                v ? video.skip(-10) : player.previous()
-            }
-            BraunKey(symbol: "play.fill", label: "play",
-                     on: v ? video.isPlaying : player.state == .playing, width: w) {
-                v ? video.play() : playOrStart()
-            }
-            BraunKey(symbol: "pause.fill", label: "pause",
-                     on: v ? !video.isPlaying : player.state == .paused, width: w) {
-                if v { video.togglePause() }
-                else if player.state == .paused { player.resume() } else { player.pause() }
-            }
-            BraunKey(symbol: "stop.fill", label: "stop", width: w) {
-                v ? video.close() : player.stop()
-            }
-            BraunKey(symbol: "forward.end.fill", label: v ? "+10 s" : "next", width: w) {
-                v ? video.skip(10) : player.next()
-            }
-
-            VLine().frame(height: 58).padding(.top, -4)
-
-            BraunKey(symbol: "shuffle", label: "shuffle", on: player.shuffle && !v, width: w) { player.shuffle.toggle() }
-                .disabled(v).opacity(v ? 0.45 : 1)
-            BraunKey(symbol: "repeat", label: "repeat", on: player.repeatAll && !v, width: w) { player.repeatAll.toggle() }
-                .disabled(v).opacity(v ? 0.45 : 1)
-
+        // displayets tæller starter 16 (indryk) + 120 (cover) + 18 (afstand) inde i displayet
+        let counterX: CGFloat = 154
+        let openBankWidth = KeyBank.capW + 2 * KeyBank.gap + 4
+        return HStack(alignment: .top, spacing: 0) {
+            KeyBank(items: [
+                ConsoleKeyItem(symbol: "eject.fill", label: "open") { video.openPanel() }
+            ])
+            Spacer().frame(width: counterX - openBankWidth)
+            KeyBank(items: [
+                ConsoleKeyItem(symbol: "backward.end.fill", label: v ? "−10 s" : "prev") {
+                    v ? video.skip(-10) : player.previous()
+                },
+                ConsoleKeyItem(symbol: "play.fill", label: "play",
+                               glow: (v ? video.isPlaying : player.state == .playing) ? .green : .off) {
+                    v ? video.play() : playOrStart()
+                },
+                ConsoleKeyItem(symbol: "pause.fill", label: "pause",
+                               glow: (v ? !video.isPlaying : player.state == .paused) ? .amber : .off) {
+                    if v { video.togglePause() }
+                    else if player.state == .paused { player.resume() } else { player.pause() }
+                },
+                ConsoleKeyItem(symbol: "stop.fill", label: "stop", flashRed: true) {
+                    v ? video.close() : player.stop()
+                },
+                ConsoleKeyItem(symbol: "forward.end.fill", label: v ? "+10 s" : "next") {
+                    v ? video.skip(10) : player.next()
+                }
+            ])
+            Spacer().frame(width: 22)
+            KeyBank(items: [
+                ConsoleKeyItem(symbol: "shuffle", label: "shuffle",
+                               glow: player.shuffle && !v ? .green : .off, disabled: v) { player.shuffle.toggle() },
+                ConsoleKeyItem(symbol: "repeat", label: "repeat",
+                               glow: player.repeatAll && !v ? .green : .off, disabled: v) { player.repeatAll.toggle() }
+            ])
             Spacer(minLength: 0)
-
-            BraunKey(symbol: "eject.fill", label: "open", width: w) { video.openPanel() }
         }
     }
 

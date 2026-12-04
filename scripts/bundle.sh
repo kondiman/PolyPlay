@@ -1,10 +1,10 @@
 #!/bin/bash
-# Bygger "Poly Play.app" (universal: Apple silicon + Intel) og en zip.
+# Bygger "PolyPlay.app" (universal: Apple silicon + Intel) og en zip.
 # Kører på macOS – lokalt eller i GitHub Actions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP="build/Poly Play.app"
+APP="build/PolyPlay.app"
 rm -rf build && mkdir -p build
 
 # minimalt ffmpeg-udsnit til mkv (springes over hvis det allerede findes)

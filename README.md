@@ -55,7 +55,7 @@ Appen er ikke signeret med et Apple-udviklercertifikat, så macOS siger måske, 
 Arkivet huskes mellem gangene (`~/Library/Application Support/PolyPlay/library.json`), så listen er der med det samme. Bagefter tjekker appen mappen i baggrunden og læser kun nye eller ændrede filer.
 
 Album = én mappe. Kunstner, album og titel læses fra filernes tags; mangler de, bruges mappenavnene (`kunstner/album/01 titel.mp3`).
-Cover hentes fra filens tags eller fra et billede i albummappen (`cover.jpg`, `folder.jpg` …).
+Cover hentes fra filens tags, fra et billede i albummappen (`cover.jpg`, `folder.jpg` …), og ellers fra Apples musikdatabase på nettet (iTunes Search). Et hentet cover lægges som `cover.jpg` i albummappen (aldrig oven i et billede der allerede ligger der) og gemmes også i `~/Library/Application Support/PolyPlay/covers`. Er et cover forkert: slet `cover.jpg` i albummappen og covers-mappen, så hentes det igen.
 
 ## Byg lokalt (valgfrit)
 

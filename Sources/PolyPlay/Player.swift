@@ -693,11 +693,27 @@ final class Player: NSObject, ObservableObject {
         if let img = artCache[folder] { artwork = img; return }
         artwork = nil
         Task { [weak self] in
-            let img = await Library.loadArtwork(for: t)
+            var img = await Library.loadArtwork(for: t)
+            // intet i filen eller mappen: hent fra nettet (Apples musikdatabase)
+            if img == nil, let data = await CoverFetcher.shared.cover(artist: t.artist, album: t.album) {
+                img = NSImage(data: data)
+                if img != nil { Player.saveCoverInFolder(data, folder: folder, album: t.album) }
+            }
             guard let self else { return }
             if let img { self.artCache[folder] = img }
             if self.current == t { self.artwork = img }
         }
+    }
+
+    /// Læg det hentede cover som cover.jpg i albummappen (overskriver aldrig et eksisterende billede).
+    nonisolated static func saveCoverInFolder(_ data: Data, folder: URL, album: String) {
+        let skip: Set<String> = ["loose tracks", "løse numre"]
+        guard !skip.contains(album.lowercased()) else { return }
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let hasImage = files.contains { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }
+        guard !hasImage, fm.isWritableFile(atPath: folder.path) else { return }
+        try? data.write(to: folder.appendingPathComponent("cover.jpg"), options: .withoutOverwriting)
     }
 
     fileprivate func setStreamTitle(_ s: String) {

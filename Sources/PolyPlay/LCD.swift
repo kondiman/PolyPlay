@@ -365,21 +365,27 @@ struct MPCDisplayView: View {
             .accessibilityLabel("position")
     }
 
+    // streams: titlen stort, kunstneren småt nedenunder og stationen under den
     private var titleText: String {
         if let t = player.current { return t.title }
-        if let s = player.currentStream { return player.streamTitle.isEmpty ? s.name : player.streamTitle }
+        if let s = player.currentStream {
+            if let p = player.streamParts { return p.title }
+            return player.streamTitle.isEmpty ? s.name : player.streamTitle
+        }
         return "poly play"
     }
 
     private var artistText: String {
         if let t = player.current { return t.artist.lowercased() }
-        if let s = player.currentStream { return s.name.lowercased() }
+        if let s = player.currentStream { return player.streamParts?.artist ?? s.name.lowercased() }
         return "choose a track"
     }
 
     private var albumText: String {
         if let t = player.current { return t.album.lowercased() }
-        if let s = player.currentStream { return URL(string: s.url)?.host ?? "" }
+        if let s = player.currentStream {
+            return player.streamParts != nil ? s.name.lowercased() : (URL(string: s.url)?.host ?? "")
+        }
         return ""
     }
 

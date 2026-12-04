@@ -819,6 +819,15 @@ final class Player: NSObject, ObservableObject {
         fetchStreamCover(for: s)
     }
 
+    /// "kunstner - titel" fra streamen, delt op (nil hvis stationen sender noget andet)
+    var streamParts: (artist: String, title: String)? {
+        let parts = streamTitle.components(separatedBy: " - ")
+        guard parts.count >= 2 else { return nil }
+        let a = parts[0].trimmingCharacters(in: .whitespaces)
+        let t = parts.dropFirst().joined(separator: " - ").trimmingCharacters(in: .whitespaces)
+        return (a.isEmpty || t.isEmpty) ? nil : (a, t)
+    }
+
     /// streams sender som regel "kunstner - titel": slå sangen op og vis coveret
     private func fetchStreamCover(for raw: String) {
         artwork = nil

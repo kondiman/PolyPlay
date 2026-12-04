@@ -105,19 +105,24 @@ struct ClassicDisplayView: View {
 
     private var line1: String {
         if let t = player.current { return t.artist.lowercased() }
-        if let s = player.currentStream { return s.name.lowercased() }
+        if let s = player.currentStream { return player.streamParts?.artist ?? s.name.lowercased() }
         return "poly play"
     }
     private var line2: String {
         if let t = player.current { return t.title.lowercased() }
-        if let s = player.currentStream { return player.streamTitle.isEmpty ? s.name.lowercased() : player.streamTitle }
+        if let s = player.currentStream {
+            if let p = player.streamParts { return p.title }
+            return player.streamTitle.isEmpty ? s.name.lowercased() : player.streamTitle
+        }
         return "ready"
     }
     private var line3: String {
         if let t = player.current {
             return [t.album.lowercased(), t.year, t.genre.lowercased()].filter { !$0.isEmpty }.joined(separator: " · ")
         }
-        if let s = player.currentStream { return URL(string: s.url)?.host ?? "" }
+        if let s = player.currentStream {
+            return player.streamParts != nil ? s.name.lowercased() : (URL(string: s.url)?.host ?? "")
+        }
         return "choose a track"
     }
 

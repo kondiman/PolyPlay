@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.."
 APP="build/PolyPlay.app"
 rm -rf build && mkdir -p build
 
+# stempl ejer + unikt build-id ind i binæren (vandmærke, aktiveringskoder)
+bash scripts/stamp.sh
+
 # minimalt ffmpeg-udsnit til mkv (springes over hvis det allerede findes)
 bash scripts/build-ffmpeg.sh
 
@@ -21,6 +24,14 @@ lipo -create \
   .build/x86_64-apple-macosx/release/PolyPlay \
   -output "$APP/Contents/MacOS/PolyPlay"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+
+# fjern interne symboler/navne fra binæren, så den er sværere at pille ved
+strip -x "$APP/Contents/MacOS/PolyPlay" || true
+
+# licens + copyright med i appen
+mkdir -p "$APP/Contents/Resources/Legal"
+cp LICENSE.txt "$APP/Contents/Resources/Legal/LICENSE.txt"
+cp Resources/Legal/LGPL-2.1.txt "$APP/Contents/Resources/Legal/LGPL-2.1.txt" 2>/dev/null || true
 
 echo "▸ ffmpeg-biblioteker ind i appen"
 mkdir -p "$APP/Contents/Frameworks"

@@ -1,0 +1,7 @@
+Denne fil skal indeholde den fulde tekst af
+GNU Lesser General Public License, version 2.1.
+
+Hent den officielle tekst her og gem den som denne fil før distribution:
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt
+
+(FFmpeg linkes dynamisk i PolyPlay og er licenseret under LGPL-2.1 eller senere.)

@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import AVFoundation
 
 /// Billeder omkring det album og nummer der spiller, til visuals:
 /// - koncertfotos fra albummets tid (turnéen), fra Wikimedia Commons (frie billeder, ingen konto)
@@ -38,20 +39,38 @@ actor ArtistImages {
     static let shared = ArtistImages()
     private var worlds: [String: TrackWorld] = [:]
 
-    /// billeder og historie om netop dette nummer (Wikipedia), plus koncertfotos, tema og udgivelser
+    /// KUN billeder der er specifikke for netop dette nummer og album:
+    /// nummerets egen Wikipedia-side + albummets egen Wikipedia-side. Intet fra kunstneren bredt.
+    /// (Coveret bruges altid – det fletter motoren selv ind mellem disse.)
     func world(artist: String, title: String, album: String, year: Int) async -> TrackWorld {
         let key = [artist, title, album].map(CoverFetcher.normalize).joined(separator: "|")
         if let w = worlds[key] { return w }
-        async let story = Self.wikiStory(artist: artist, title: title, album: album)
-        async let rest = images(for: artist, title: title, year: year)
-        let (st, r) = await (story, rest)
-        // nummerets egne billeder først, så resten flettet ind
-        var imgs: [ArtistImage] = []
-        for i in 0..<max(st.images.count, r.count) {
-            if i < st.images.count { imgs.append(st.images[i]) }
-            if i < r.count { imgs.append(r[i]) }
+
+        // nummerets OFFICIELLE musikvideo (Apples klip) + nummerets/albummets Wikipedia-side
+        async let video = Self.officialVideoFrames(artist: artist, title: title)
+        async let trackPage = Self.findPage(name: title, artist: artist, kind: "song")
+        async let albumPage = Self.findPage(name: album, artist: artist, kind: "album")
+        let (vid, tp, ap) = await (video, trackPage, albumPage)
+
+        var story: [String] = []
+        var trackImgs: [ArtistImage] = []
+        var albumImgs: [ArtistImage] = []
+        if let tp {
+            story = await Self.intro(page: tp)
+            trackImgs = await Self.pageImages(page: tp, label: "track")
         }
-        let w = TrackWorld(images: imgs, story: st.story)
+        if let ap {
+            if story.isEmpty { story = await Self.intro(page: ap) }
+            albumImgs = await Self.pageImages(page: ap, label: "album")
+        }
+        // billeder fra den officielle video FØRST (nummerets eget billedsprog),
+        // derefter nummerets og albummets sider – intet andet
+        var imgs: [ArtistImage] = vid
+        for i in 0..<max(trackImgs.count, albumImgs.count) {
+            if i < trackImgs.count { imgs.append(trackImgs[i]) }
+            if i < albumImgs.count { imgs.append(albumImgs[i]) }
+        }
+        let w = TrackWorld(images: imgs, story: story)
         worlds[key] = w
         return w
     }
@@ -88,61 +107,113 @@ actor ArtistImages {
         return d
     }
 
-    /// find siden om nummeret (ellers albummet), hent dens billeder og indledningen
-    private static func wikiStory(artist: String, title: String, album: String) async -> TrackWorld {
+    // MARK: nummerets officielle musikvideo (Apples klip)
+
+    private struct MVResult: Decodable {
+        let results: [Item]
+        struct Item: Decodable {
+            let artistName: String?
+            let trackName: String?
+            let previewUrl: String?
+            let kind: String?
+        }
+    }
+
+    /// Finder nummerets officielle musikvideo i Apples database og trækker en række
+    /// billeder ud af forhåndsvisningsklippet (~30 s). Materialet er dermed nummerets
+    /// eget billedsprog – dynamisk og konkret omkring den officielle video.
+    private static func officialVideoFrames(artist: String, title: String) async -> [ArtistImage] {
+        var c = URLComponents(string: "https://itunes.apple.com/search")!
+        c.queryItems = [URLQueryItem(name: "term", value: "\(artist) \(title)"),
+                        URLQueryItem(name: "entity", value: "musicVideo"),
+                        URLQueryItem(name: "limit", value: "12")]
+        guard let u = c.url,
+              let (d, _) = try? await URLSession.shared.data(from: u),
+              let res = try? JSONDecoder().decode(MVResult.self, from: d) else { return [] }
+        let wantA = CoverFetcher.normalize(artist), wantT = CoverFetcher.normalize(title)
+        // kunstner skal passe, og titlen skal ligne nummeret
+        guard let hit = res.results.first(where: {
+            let a = CoverFetcher.normalize($0.artistName ?? ""), t = CoverFetcher.normalize($0.trackName ?? "")
+            let aOK = a == wantA || (!a.isEmpty && (a.contains(wantA) || wantA.contains(a)))
+            let tOK = t == wantT || (!t.isEmpty && (t.contains(wantT) || wantT.contains(t)))
+            return aOK && tOK
+        }), let p = hit.previewUrl, let vu = URL(string: p) else { return [] }
+
+        let asset = AVURLAsset(url: vu)
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 1280, height: 1280)
+        gen.requestedTimeToleranceBefore = .positiveInfinity
+        gen.requestedTimeToleranceAfter = .positiveInfinity
+        let dur = (try? await asset.load(.duration))?.seconds ?? 28
+        guard dur > 2 else { return [] }
+        // mange billeder i rækkefølge hen over klippet -> føles som videoen i bevægelse
+        let n = 24
+        var out: [ArtistImage] = []
+        for i in 0..<n {
+            let sec = dur * (Double(i) + 0.5) / Double(n)
+            let time = CMTime(seconds: sec, preferredTimescale: 600)
+            guard let cg = try? gen.copyCGImage(at: time, actualTime: nil) else { continue }
+            let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            out.append(ArtistImage(image: img, year: 0, label: "video", isLive: true))
+        }
+        return out
+    }
+
+    /// find den specifikke Wikipedia-side for nummeret eller albummet (fx "Time (Pink Floyd song)").
+    /// Returnerer kun en side, hvis titlen passer præcist – ellers intet (så bruges kun coveret).
+    private static func findPage(name: String, artist: String, kind: String) async -> String? {
         let a = CoverFetcher.normalize(artist)
-        var page: String?
-        for (what, query) in [(title, "\(title) \(artist) song"), (album, "\(album) \(artist) album")] {
-            let w = CoverFetcher.normalize(what)
-            guard !w.isEmpty, !["loose tracks", "unknown album"].contains(w) else { continue }
-            guard let d = await wiki([URLQueryItem(name: "list", value: "search"),
-                                      URLQueryItem(name: "srsearch", value: query),
-                                      URLQueryItem(name: "srlimit", value: "5")]),
-                  let hits = try? JSONDecoder().decode(WikiSearch.self, from: d).query?.search else { continue }
-            // siden skal hedde det samme som nummeret/albummet (fx "Time (Pink Floyd song)")
-            if let hit = hits.first(where: {
-                let t = CoverFetcher.normalize($0.title)
-                return t == w || t.hasPrefix(w + " ") && (t.contains(a) || t.contains("song") || t.contains("album"))
-            }) {
-                page = hit.title
-                break
-            }
-        }
-        guard let page else { return TrackWorld() }
-        var world = TrackWorld()
+        let w = CoverFetcher.normalize(name)
+        guard !w.isEmpty, !["loose tracks", "unknown album", "unknown artist"].contains(w) else { return nil }
+        guard let d = await wiki([URLQueryItem(name: "list", value: "search"),
+                                  URLQueryItem(name: "srsearch", value: "\(name) \(artist) \(kind)"),
+                                  URLQueryItem(name: "srlimit", value: "6")]),
+              let hits = try? JSONDecoder().decode(WikiSearch.self, from: d).query?.search else { return nil }
+        // siden skal hedde præcis nummeret/albummet (evt. med "(... song/album)")
+        return hits.first(where: {
+            let t = CoverFetcher.normalize($0.title)
+            let exact = t == w || t.hasPrefix(w + " ")
+            return exact && (t.contains(a) || t.contains(kind))
+        })?.title
+    }
 
-        // indledningen: et par korte sætninger
-        if let d = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "prop", value: "extracts"),
-                               URLQueryItem(name: "exintro", value: "1"), URLQueryItem(name: "explaintext", value: "1")]),
-           let text = try? JSONDecoder().decode(WikiPages.self, from: d).query?.pages?.values.first?.extract {
-            let sentences = text.replacingOccurrences(of: "\n", with: " ")
-                .components(separatedBy: ". ")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { $0.count > 30 && $0.count < 170 }
-            world.story = sentences.prefix(4).map { ($0.hasSuffix(".") ? $0 : $0 + ".").lowercased() }
-        }
+    /// de første par sætninger af en side – kun til at vælge billeder, vises ikke
+    private static func intro(page: String) async -> [String] {
+        guard let d = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "prop", value: "extracts"),
+                                  URLQueryItem(name: "exintro", value: "1"), URLQueryItem(name: "explaintext", value: "1")]),
+              let text = try? JSONDecoder().decode(WikiPages.self, from: d).query?.pages?.values.first?.extract
+        else { return [] }
+        return text.replacingOccurrences(of: "\n", with: " ")
+            .components(separatedBy: ". ")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.count > 30 && $0.count < 170 }
+            .prefix(4).map { ($0.hasSuffix(".") ? $0 : $0 + ".").lowercased() }
+    }
 
-        // billederne på siden (fotos, ikke ikoner og logoer)
-        if let d = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "generator", value: "images"),
-                               URLQueryItem(name: "gimlimit", value: "40"), URLQueryItem(name: "prop", value: "imageinfo"),
-                               URLQueryItem(name: "iiprop", value: "url|size|mime|extmetadata"), URLQueryItem(name: "iiurlwidth", value: "1280")]),
-           let pages = try? JSONDecoder().decode(WikiPages.self, from: d).query?.pages?.values {
-            for p in pages {
-                guard let i = p.imageinfo?.first, let t = i.thumburl, let u = URL(string: t),
-                      ["image/jpeg", "image/png"].contains(i.mime ?? ""),
-                      (i.width ?? 0) >= 500, (i.height ?? 0) >= 300,
-                      ImageFilter.isOK((p.title ?? "") + " " + (i.extmetadata?["ImageDescription"]?.value ?? ""))
-                else { continue }
-                var r = URLRequest(url: u)
-                r.setValue("PolyPlay/1.0 (macOS music player; visuals)", forHTTPHeaderField: "User-Agent")
-                guard let (data, resp) = try? await URLSession.shared.data(for: r),
-                      (resp as? HTTPURLResponse)?.statusCode == 200,
-                      let img = NSImage(data: data) else { continue }
-                world.images.append(ArtistImage(image: img, year: 0, label: page.lowercased(), isLive: false))
-                if world.images.count >= 8 { break }
-            }
+    /// fotos fra én bestemt side (ikke ikoner, logoer eller politisk indhold)
+    private static func pageImages(page: String, label: String, limit: Int = 8) async -> [ArtistImage] {
+        guard let d = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "generator", value: "images"),
+                                  URLQueryItem(name: "gimlimit", value: "40"), URLQueryItem(name: "prop", value: "imageinfo"),
+                                  URLQueryItem(name: "iiprop", value: "url|size|mime|extmetadata"), URLQueryItem(name: "iiurlwidth", value: "1280")]),
+              let pages = try? JSONDecoder().decode(WikiPages.self, from: d).query?.pages?.values
+        else { return [] }
+        var out: [ArtistImage] = []
+        for p in pages {
+            guard let i = p.imageinfo?.first, let t = i.thumburl, let u = URL(string: t),
+                  ["image/jpeg", "image/png"].contains(i.mime ?? ""),
+                  (i.width ?? 0) >= 500, (i.height ?? 0) >= 300,
+                  ImageFilter.isOK((p.title ?? "") + " " + (i.extmetadata?["ImageDescription"]?.value ?? ""))
+            else { continue }
+            var r = URLRequest(url: u)
+            r.setValue("PolyPlay/1.0 (macOS music player; visuals)", forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await URLSession.shared.data(for: r),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let img = NSImage(data: data) else { continue }
+            out.append(ArtistImage(image: img, year: 0, label: label, isLive: false))
+            if out.count >= limit { break }
         }
-        return world
+        return out
     }
 
     private var cache: [String: [ArtistImage]] = [:]
@@ -322,31 +393,7 @@ actor ArtistImages {
         return await download([pu], label: "artist", limit: 1)
     }
 
-    // MARK: tema ud fra titlen ("time" -> ure, "money" -> penge …)
-
-    private static let stopWords: Set<String> = [
-        "the", "a", "an", "of", "and", "in", "on", "to", "for", "my", "your", "me", "you", "is", "it",
-        "remastered", "remaster", "version", "live", "mix", "edit", "radio", "original", "feat", "ft", "pt", "part"]
-
-    private static func themeImages(title: String, limit: Int = 8) async -> [ArtistImage] {
-        let words = CoverFetcher.normalize(title).split(separator: " ").map(String.init)
-            .filter { $0.count > 2 && !stopWords.contains($0) && Int($0) == nil }
-        guard !words.isEmpty else { return [] }
-        let q = words.prefix(3).joined(separator: " ")
-        // først flotte, udvalgte fotos (Quality images), ellers alle
-        var urls = await commonsSearch("\(q) incategory:Quality_images filetype:bitmap", count: 30)
-        if urls.count < 4 { urls += await commonsSearch("\(q) filetype:bitmap", count: 30) }
-        var out: [ArtistImage] = []
-        for u in urls.prefix(limit) {
-            var r = URLRequest(url: u)
-            r.setValue("PolyPlay/1.0 (macOS music player; visuals)", forHTTPHeaderField: "User-Agent")
-            guard let (d, resp) = try? await URLSession.shared.data(for: r),
-                  (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let img = NSImage(data: d) else { continue }
-            out.append(ArtistImage(image: img, year: 0, label: q, isLive: false))
-        }
-        return out
-    }
+    // MARK: fri Commons-søgning (bruges af den brede kilde images(for:), ikke af visuals)
 
     /// søgning i Wikimedia Commons: liggende billeder på mindst 800 px, 1280 px udgave
     private static func commonsSearch(_ query: String, count: Int) async -> [URL] {

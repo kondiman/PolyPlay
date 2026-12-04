@@ -73,7 +73,36 @@ open "build/PolyPlay.app"
 Abstrakte, monokrome og lidt dystopiske visuals af kunstneren (sort-hvid, bloom, knuste sorte), koblet til musikken (Core Image på grafikkortet). Ingen tekst – kun billedet.
 
 - **starter af sig selv** når musikken spiller og Mac'en ikke er rørt: efter **2 min** i playerens vindue, efter **5 min** i fuld skærm. **Klik på coveret** starter dem i vinduet; **dobbeltklik på coveret** eller **⌘F** går direkte i fuld skærm. Enhver tast, klik eller musebevægelse stopper dem.
+- **bundet til den officielle musikvideo:** for hvert nummer hentes nummerets officielle musikvideo (Apples ~30 s klip, lovligt, ingen konto), og visuals bygges af billeder trukket ud af klippet i rækkefølge, så det føles som videoen – naturligt og dynamisk, men bearbejdet.
 - **billeder af kunstneren:** coveret (kun et af mange), billederne fra nummerets (eller albummets) side på Wikipedia, koncertfotos fra albummets tid (Wikimedia Commons) kunstnerens egen Wikipedia-side, alle frie billeder af kunstneren på Commons, pressefoto (Deezer) og udgivelser fra samme periode (Apples musikdatabase). Billeder med politisk indhold (demonstrationer, valg, flag, krig o.l.) sorteres fra.
 - **greb fra videoredigering:** langsom push-in og lange dissolves · dobbelteksponering af to billeder · sort-hvid med høj kontrast og lysglimt på slaget · monotone i kold sort-blå/grå med fokus-træk på slaget · diptykon i 2.35:1 med klip på takten · ude af kontekst: små udsnit forstørret op, nyt udsnit på hvert slag · grafiske brud: hårde sorte/hvide bjælker på slaget · let signal-glitch (kun i hård musik). Ingen bøjning af billedet.
 - **rytmen læst på forhånd:** for filer analyseres hele bølgeformen, når nummeret starter: stortrommer, tempo, slag og 1-slaget i takten. Klip og billedskift lander præcist på 1-slaget, dissolves starter i god tid og er færdige lige på slaget, og de grafiske brud følger de rigtige stortrommer. Streams bruger den levende måling.
 - **kobling til lyden:** stortrommen findes af bassen; diskanten giver korn; tempo og energi vælger greb (rolig musik: dissolves og dobbelteksponering; hård musik: kontrast, klip og glitch). Sceneskift hver fjerde takt (roligt og subtilt) med et koldt, hvidt flash.
+
+## Beskyttelse af koden
+
+Ingen app på en fremmed Mac kan gøres umulig at knække, men PolyPlay er gjort
+svær at dele og nem at spore:
+
+- **Licens** — se `LICENSE.txt`. Koden er ikke open source; al deling kræver tilladelse.
+  Ophavsret og "all rights reserved" står også i appens Info.plist.
+- **Vandmærke** — hver build stemples (`scripts/stamp.sh`) med ejer + et unikt
+  build-id, bagt ind i binæren. En lækket kopi kan spores tilbage.
+- **Symboler fjernet** — `strip` tager interne navne ud af den færdige binær.
+- **Anti-tamper** — appen tjekker sin egen kodesignatur ved start. Er den patchet
+  eller re-signeret, nægter den at køre (`Protection.swift`).
+- **Enhedslås (valgfri)** — slås til med `POLYPLAY_LOCK=1`. Appen binder sig til
+  den Mac, den først aktiveres på; en kopi på en anden Mac beder om en
+  aktiveringskode. Dine egne Macs aktiverer du ved i aktiveringsfeltet at skrive
+  build-hemmeligheden (`POLYPLAY_SECRET`), som så viser den gyldige kode.
+
+### Sådan bygger du en beskyttet udgave
+1. I GitHub: **Settings › Secrets and variables › Actions**
+   - secret `POLYPLAY_OWNER` = dit navn
+   - secret `POLYPLAY_SECRET` = en lang, hemmelig streng (del den aldrig)
+   - variable `POLYPLAY_LOCK` = `1` for enhedslås (udelad for kun vandmærke + anti-tamper)
+2. Gør repoet **privat** (Settings › General › Danger Zone).
+3. Udlever kun den færdige `PolyPlay.app`, aldrig kildekoden.
+
+Signér og notarisér eventuelt appen med en Apple Developer-konto, så den åbner
+uden advarsler og bekræftes at komme fra dig.

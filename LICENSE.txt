@@ -1,0 +1,38 @@
+PolyPlay — slutbrugerlicens
+Copyright © 2026 [dit navn]. Alle rettigheder forbeholdes.
+
+Denne software og dens kildekode er ophavsretligt beskyttet og tilhører
+rettighedshaveren. Softwaren er IKKE open source og er IKKE gratis at bruge,
+kopiere eller distribuere.
+
+DU MÅ:
+  • bruge en kopi af den færdige app på dine egne computere.
+
+DU MÅ IKKE, uden skriftlig tilladelse fra rettighedshaveren:
+  • dele, videregive, udleje, sælge eller på anden måde distribuere appen
+    eller dens kildekode til andre;
+  • lægge appen op til download, i en app-butik, et torrent-netværk eller
+    lignende;
+  • dekompilere, disassemblere, omvendt-konstruere (reverse engineer) eller
+    forsøge at udtrække kildekoden fra den færdige app;
+  • fjerne eller ændre denne licens, copyright-angivelser eller navne i appen;
+  • bygge afledte værker på grundlag af koden.
+
+Uautoriseret deling eller kopiering er en krænkelse af ophavsretten og kan
+retsforfølges.
+
+Softwaren leveres "som den er", uden nogen form for garanti. Rettighedshaveren
+er ikke ansvarlig for tab eller skade som følge af brugen.
+
+----------------------------------------------------------------------------
+Tredjepartskomponenter
+
+FFmpeg — denne app bruger biblioteker fra FFmpeg (https://ffmpeg.org),
+licenseret under GNU Lesser General Public License, version 2.1 eller senere
+(LGPL-2.1+). FFmpeg er bygget med et begrænset udsnit af funktioner og linkes
+dynamisk. Kildekoden til den anvendte version af FFmpeg kan rekvireres hos
+rettighedshaveren. En kopi af LGPL-licensen følger med i mappen "Legal".
+
+Covers, kunstnerbilleder og oplysninger hentes fra Apple (iTunes Search API),
+Wikimedia Commons / Wikipedia og Deezer og tilhører deres respektive ejere.
+De vises kun, mens appen kører.

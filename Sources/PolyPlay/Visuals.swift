@@ -340,6 +340,7 @@ final class VisualsEngine: ObservableObject {
             if !pool.isEmpty {
                 dissolveFrom = preBlended ? nil : prev
                 dissolveStart = t
+                // videobilleder vises i rækkefølge, så det læses som den officielle video
                 poolIdx = poolIdx + 1 >= pool.count ? -1 : poolIdx + 1
                 label = poolIdx >= 0 ? pool[poolIdx].label : ""
             }

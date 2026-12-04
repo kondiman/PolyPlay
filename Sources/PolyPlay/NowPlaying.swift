@@ -138,18 +138,21 @@ final class NowPlaying {
             info[MPMediaItemPropertyArtist] = s.name
             info[MPNowPlayingInfoPropertyIsLiveStream] = true
         } else {
-            center.nowPlayingInfo = nil
-            center.playbackState = .stopped
+            // Intet i gang: bliv alligevel stående som "afspiller nu" (på pause),
+            // så medietasterne går til poly play og ikke vækker Musik/iTunes.
+            info[MPMediaItemPropertyTitle] = "poly play"
+            info[MPMediaItemPropertyArtist] = "klar"
+            info[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
+            info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
+            center.nowPlayingInfo = info
+            center.playbackState = .paused
             return
         }
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = p.position
         info[MPNowPlayingInfoPropertyPlaybackRate] = p.state == .playing ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
         center.nowPlayingInfo = info
-        switch p.state {
-        case .playing: center.playbackState = .playing
-        case .paused: center.playbackState = .paused
-        case .stopped: center.playbackState = .stopped
-        }
+        // "stopped" ville slippe tasterne igen – brug pause i stedet
+        center.playbackState = p.state == .playing ? .playing : .paused
     }
 }

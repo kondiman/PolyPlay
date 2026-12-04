@@ -744,6 +744,12 @@ final class Player: NSObject, ObservableObject {
         return "track \(index + 1) of \(queue.count)"
     }
 
+    /// "3 of 11" (står under den lille "track"-etiket i displayet)
+    var trackNumberText: String {
+        guard source == .library, current != nil, !queue.isEmpty else { return "" }
+        return "\(index + 1) of \(queue.count)"
+    }
+
     var nextText: String {
         guard source == .library, current != nil, !queue.isEmpty else { return "" }
         if shuffle { return "next: random" }

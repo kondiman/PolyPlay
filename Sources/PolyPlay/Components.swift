@@ -455,3 +455,146 @@ private struct ConsoleKeyStyle: ButtonStyle {
         }
     }
 }
+
+// MARK: - fælles fyld til tasterne (slukket hvid plast / lyser grønt indefra)
+
+enum KeyPaint {
+    static let off = LinearGradient(stops: [.init(color: Color(hex: 0xecedea), location: 0),
+                                            .init(color: Color(hex: 0xdfe0dc), location: 0.5),
+                                            .init(color: Color(hex: 0xcfd0cb), location: 1)],
+                                    startPoint: .top, endPoint: .bottom)
+    static func green(radius: CGFloat) -> RadialGradient {
+        RadialGradient(stops: [.init(color: Color(hex: 0xeefbdf), location: 0),
+                               .init(color: Color(hex: 0xbfe39f), location: 0.45),
+                               .init(color: Color(hex: 0x7fae62), location: 1)],
+                       center: UnitPoint(x: 0.5, y: 0.45), startRadius: 0, endRadius: radius)
+    }
+}
+
+// MARK: - lille firkantet tast (streams): hvid, lyser grønt når den er aktiv
+
+struct SquareKey: View {
+    var on: Bool
+    var size: CGFloat = 22
+    var pressed: Bool = false
+
+    var body: some View {
+        let frame: CGFloat = size + 2.8
+        return ZStack {
+            // tynd sort fatning med lys kant forneden
+            RoundedRectangle(cornerRadius: 1.8).fill(Color.white.opacity(0.8))
+                .frame(width: frame, height: frame).offset(y: 0.8)
+            RoundedRectangle(cornerRadius: 1.5).fill(Color(hex: 0x1f201f))
+                .frame(width: frame, height: frame)
+            ZStack {
+                if on {
+                    RoundedRectangle(cornerRadius: 1).fill(KeyPaint.green(radius: size * 0.75))
+                } else {
+                    RoundedRectangle(cornerRadius: 1).fill(KeyPaint.off)
+                }
+                VStack(spacing: 0) {
+                    Rectangle().fill(Color.white.opacity(0.9)).frame(height: 0.9)
+                    RoundedRectangle(cornerRadius: 0.6)
+                        .fill(Color.white.opacity(0.25))
+                        .frame(height: size * 0.3)
+                        .padding(.horizontal, 2)
+                        .padding(.top, 1.1)
+                    Spacer(minLength: 0)
+                    Rectangle().fill(Color.black.opacity(0.25)).frame(height: 0.9)
+                }
+                if pressed && !on { Color.black.opacity(0.08) }
+            }
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: 1))
+            .shadow(color: on ? Color(hex: 0xa9e07f).opacity(0.5) : .clear, radius: on ? 4 : 0)
+        }
+        .frame(width: frame + 1, height: frame + 1)
+    }
+}
+
+// MARK: - 7-segment tal (counteren i displayet), let skråt som på et gammelt deck
+
+struct SegmentDisplay: View {
+    var text: String
+    var height: CGFloat = 42
+    var color: Color = Theme.lcd
+
+    private var w: CGFloat { height * 23 / 42 }
+    private var th: CGFloat { height * 4.8 / 42 }
+    private var gap: CGFloat { height * 6.6 / 42 }
+    /// hvor meget toppen hælder til højre
+    var slant: CGFloat { height * CGFloat(tan(6.0 * Double.pi / 180.0)) }
+
+    private static let segments: [Character: String] = [
+        "0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc",
+        "5": "afgcd", "6": "afgedc", "7": "abc", "8": "abcdefg", "9": "abcdfg", "-": "g"
+    ]
+
+    var totalWidth: CGFloat {
+        var x: CGFloat = 0
+        for ch in text { x += (ch == ":" ? th + gap : w + gap) }
+        return max(0, x - gap) + slant
+    }
+
+    var body: some View {
+        Canvas { ctx, _ in
+            var cx: CGFloat = 0
+            for ch in text {
+                if ch == ":" {
+                    for fy in [0.3, 0.72] as [CGFloat] {
+                        let yy: CGFloat = height * fy
+                        ctx.fill(poly([(cx, yy - th / 2), (cx + th, yy - th / 2), (cx + th, yy + th / 2), (cx, yy + th / 2)]),
+                                 with: .color(color))
+                    }
+                    cx += th + gap
+                    continue
+                }
+                let lit: String = Self.segments[ch] ?? ""
+                for k in "abcdefg" {
+                    let on: Bool = lit.contains(k)
+                    ctx.fill(segment(k, cx), with: .color(color.opacity(on ? 1 : 0.08)))
+                }
+                cx += w + gap
+            }
+        }
+        .frame(width: totalWidth, height: height)
+        .accessibilityLabel(text)
+    }
+
+    /// skråt: toppen rykkes slant til højre, bunden står stille
+    private func poly(_ pts: [(CGFloat, CGFloat)]) -> Path {
+        var p = Path()
+        for (i, pt) in pts.enumerated() {
+            let x: CGFloat = pt.0 + slant * (1 - pt.1 / height)
+            let q = CGPoint(x: x, y: pt.1)
+            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+        }
+        p.closeSubpath()
+        return p
+    }
+
+    private func segment(_ k: Character, _ x: CGFloat) -> Path {
+        let g: CGFloat = 1.0
+        let t2: CGFloat = th / 2
+        let hh: CGFloat = height / 2
+        let x0: CGFloat = x + t2
+        let x1: CGFloat = x + w - t2
+        func hz(_ yc: CGFloat) -> [(CGFloat, CGFloat)] {
+            [(x0 + g, yc), (x0 + g + t2, yc - t2), (x1 - g - t2, yc - t2),
+             (x1 - g, yc), (x1 - g - t2, yc + t2), (x0 + g + t2, yc + t2)]
+        }
+        func vt(_ xc: CGFloat, _ y0: CGFloat, _ y1: CGFloat) -> [(CGFloat, CGFloat)] {
+            [(xc, y0 + g), (xc + t2, y0 + g + t2), (xc + t2, y1 - g - t2),
+             (xc, y1 - g), (xc - t2, y1 - g - t2), (xc - t2, y0 + g + t2)]
+        }
+        switch k {
+        case "a": return poly(hz(t2))
+        case "g": return poly(hz(hh))
+        case "d": return poly(hz(height - t2))
+        case "f": return poly(vt(x + t2, t2, hh))
+        case "b": return poly(vt(x + w - t2, t2, hh))
+        case "e": return poly(vt(x + t2, hh, height - t2))
+        default:  return poly(vt(x + w - t2, hh, height - t2))   // c
+        }
+    }
+}

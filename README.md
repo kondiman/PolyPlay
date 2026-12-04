@@ -36,7 +36,7 @@ Appen er ikke signeret med et Apple-udviklercertifikat, så macOS siger måske, 
 
 | | |
 |---|---|
-| **choose folder** | peg på din musikmappe (huskes) |
+| **file › choose music folder … ⌘O** | peg på din musikmappe (huskes; appen spørger selv første gang) |
 | klik | markér kunstner / album / nummer |
 | dobbeltklik | spil album eller nummer |
 | skriv bogstaver | hop i den aktive kolonne (fx "po" → portishead) |

@@ -55,7 +55,10 @@ struct PolyPlayApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
-            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .newItem) {
+                Button("choose music folder …") { library.chooseFolder() }
+                    .keyboardShortcut("o", modifiers: .command)
+            }
         }
     }
 }

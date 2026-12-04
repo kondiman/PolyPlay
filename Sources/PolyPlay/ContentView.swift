@@ -36,7 +36,7 @@ struct ContentView: View {
                 }
             }
             // højden animeres: displayet "ruller ned" til filmens format og op igen
-            .frame(height: video.isActive ? videoHeight + 40 : 182, alignment: .top)
+            .frame(height: video.isActive ? videoHeight + 40 : 212, alignment: .top)
             .clipped()
             .acceptsVideoDrop(video)
             .padding(.top, video.isActive ? 16 : 22)
@@ -48,7 +48,7 @@ struct ContentView: View {
                     if !video.isActive {
                         HLine().padding(.top, 24)
                         LibraryPane(browser: browser)
-                            .padding(.top, 20)
+                            .padding(.top, 26)
                             .transition(.opacity)
                     }
                 }
@@ -77,6 +77,7 @@ struct ContentView: View {
             browser.ensureSelection()
             browser.installKeyMonitor()
             DispatchQueue.main.async { AppDelegate.lockWindows() }
+            askForFolderOnFirstLaunch()
         }
         .onChange(of: library.artists) { _ in
             browser.ensureSelection()
@@ -116,8 +117,8 @@ struct ContentView: View {
     /// tangentbankerne: open til venstre, transport fra det store tal i displayet, så shuffle/repeat
     private var controls: some View {
         let v = video.isActive
-        // displayets tæller starter 16 (indryk) + 120 (cover) + 18 (afstand) inde i displayet
-        let counterX: CGFloat = 154
+        // transport-banken flugter med album-stregen og tælleren i displayet
+        let counterX: CGFloat = 188
         let openBankWidth = KeyBank.capW + 2 * KeyBank.gap + 4
         return HStack(alignment: .top, spacing: 0) {
             KeyBank(items: [
@@ -144,14 +145,24 @@ struct ContentView: View {
                     v ? video.skip(10) : player.next()
                 }
             ])
-            Spacer().frame(width: 22)
+            Spacer(minLength: 16)
+            // shuffle/repeat: højre kant flugter med track-længderne nedenunder
             KeyBank(items: [
                 ConsoleKeyItem(symbol: "shuffle", label: "shuffle",
                                glow: player.shuffle && !v ? .green : .off, disabled: v) { player.shuffle.toggle() },
                 ConsoleKeyItem(symbol: "repeat", label: "repeat",
                                glow: player.repeatAll && !v ? .green : .off, disabled: v) { player.repeatAll.toggle() }
             ])
-            Spacer(minLength: 0)
+        }
+    }
+
+    /// første gang (ingen musikmappe valgt): spørg efter mappen én gang pr. opstart
+    private static var askedForFolder = false
+    private func askForFolderOnFirstLaunch() {
+        guard library.folder == nil, !Self.askedForFolder else { return }
+        Self.askedForFolder = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            if library.folder == nil { library.chooseFolder() }
         }
     }
 
@@ -173,45 +184,82 @@ struct DisplayView: View {
     @EnvironmentObject var player: Player
     @ObservedObject var meter: Meter
 
+    // målene fra designet (displayet er 904 × 180)
+    static let width: CGFloat = PolyPlayApp.size.width - 56
+    static let height: CGFloat = 180
+    private let counterX: CGFloat = 192     // flugter med album-stregen
+    private let infoX: CGFloat = 368        // flugter med tracks-stregen
+    private let vuX: CGFloat = 650          // flugter med favourite streams-stregen
+    private let small: Font = Theme.font(12)
+
     var body: some View {
-        HStack(alignment: .top, spacing: 18) {
-            cover
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 18) {
-                    counter.frame(width: 150, alignment: .leading)
-                    info.frame(maxWidth: .infinity, alignment: .leading)
-                    vu.frame(width: 238)
-                }
-                .frame(height: 104, alignment: .top)
-                ProgressBar(meter: meter)
-                    .padding(.top, 2)
-            }
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            at(cover, 16, top: 16)
+
+            counterBlock
+            infoBlock
+
+            // vu / eq: formatlinjen står på samme linje som "next" og "3 of 11"
+            at(VUOrEQ(meter: meter, eq: EQSettings.shared, formatLine: formatLine), vuX, lastBaseline: 136)
+
+            at(ProgressBar(meter: meter).frame(width: Self.width - 16 - counterX), counterX, top: 159.5 - 6)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .frame(height: 150)
+        .frame(width: Self.width, height: Self.height, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 4).fill(Theme.displayBG))
         .background(RoundedRectangle(cornerRadius: 5).fill(Color.white).offset(y: 1))
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(hex: 0x9a9c99), lineWidth: 1))
     }
 
-    // tid, resttid, nummer x af y, format
-    private var counter: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(formatTime(meter.position))
-                .font(.system(size: 40, weight: .light).monospacedDigit())
-                .foregroundColor(Theme.lcd)
-                .fixedSize()
-            Text(durationText)
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundColor(Theme.lcdDim)
-                .fixedSize()
-            Text(player.trackOfText)
-                .font(Theme.font(12)).foregroundColor(Theme.lcdDim)
-                .padding(.top, 10)
-            Spacer(minLength: 0)
+    // MARK: placering (overlay påvirker ikke størrelsen, så grundlinjer kan sættes præcist)
+
+    private func at<V: View>(_ v: V, _ x: CGFloat, top y: CGFloat) -> some View {
+        Color.clear.overlay(v.offset(x: x, y: y), alignment: .topLeading)
+    }
+    private func at<V: View>(_ v: V, _ x: CGFloat, baseline y: CGFloat) -> some View {
+        Color.clear.overlay(v.alignmentGuide(.top) { $0[.firstTextBaseline] }.offset(x: x, y: y),
+                            alignment: .topLeading)
+    }
+    private func at<V: View>(_ v: V, _ x: CGFloat, lastBaseline y: CGFloat) -> some View {
+        Color.clear.overlay(v.alignmentGuide(.top) { $0[.lastTextBaseline] }.offset(x: x, y: y),
+                            alignment: .topLeading)
+    }
+
+    private func text(_ s: String, _ font: Font, _ color: Color, monospaced: Bool = false) -> some View {
+        Text(s)
+            .font(monospaced ? font.monospacedDigit() : font)
+            .foregroundColor(color)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // tæller: 7-segment tal, tid/resttid, track 3 of 11
+    private var counterBlock: some View {
+        let seg = SegmentDisplay(text: formatTime(meter.position), height: 42)
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+            at(seg, counterX + 2 - seg.slant, top: 28)
+            at(text(durationText, small, Theme.lcdDim, monospaced: true), counterX, baseline: 90)
+            at(text(trackLabel, small, Theme.lcdDim), counterX, baseline: 112)
+            at(text(player.trackNumberText, Theme.font(20), Theme.lcd), counterX, baseline: 136)
         }
-        .lineLimit(1)
+    }
+
+    // kunstner, titel, album · år · genre, næste
+    private var infoBlock: some View {
+        let w: CGFloat = vuX - infoX - 14
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+            at(text(line1, small, Theme.lcdDim).frame(width: w, alignment: .leading), infoX, baseline: 37)
+            at(text(line2, Theme.font(27, .medium), Theme.lcd).frame(width: w, alignment: .leading), infoX, baseline: 70)
+            at(text(line3, small, Theme.lcdDim).frame(width: w, alignment: .leading), infoX, baseline: 90)
+            at(text(player.nextText, small, Theme.lcdDim).frame(width: w, alignment: .leading), infoX, baseline: 136)
+        }
+    }
+
+    private var trackLabel: String {
+        player.trackNumberText.isEmpty ? "" : "track"
     }
 
     /// mp3 · 320 kbps · 44.1 khz · stereo (eller fejl)
@@ -227,21 +275,6 @@ struct DisplayView: View {
         return "/ " + formatTime(player.duration) + "   −" + formatTime(left)
     }
 
-    // kunstner, titel, album · år, genre, næste
-    private var info: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(line1).font(Theme.font(13)).foregroundColor(Theme.lcdDim)
-            Text(line2).font(Theme.font(22, .medium)).foregroundColor(Theme.lcd)
-            Text(line3).font(Theme.font(13)).foregroundColor(Theme.lcdDim)
-            Text(line4).font(Theme.font(11)).foregroundColor(Theme.lcdDim)
-            Spacer(minLength: 0)
-            Text(player.nextText).font(Theme.font(10)).foregroundColor(Theme.lcdDim)
-        }
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .padding(.top, 4)
-    }
-
     private var line1: String {
         if let t = player.current { return t.artist.lowercased() }
         if let s = player.currentStream { return s.name.lowercased() }
@@ -254,20 +287,11 @@ struct DisplayView: View {
     }
     private var line3: String {
         if let t = player.current {
-            return t.year.isEmpty ? t.album.lowercased() : t.album.lowercased() + " · " + t.year
+            return [t.album.lowercased(), t.year, t.genre.lowercased()].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         if let s = player.currentStream { return URL(string: s.url)?.host ?? "" }
         return "choose a track"
     }
-    private var line4: String {
-        if let t = player.current { return t.genre.lowercased() }
-        return ""
-    }
-
-    private var vu: some View {
-        VUOrEQ(meter: meter, eq: EQSettings.shared, formatLine: formatLine)
-    }
-
     private var cover: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 3).fill(Color(hex: 0x1a1b1a))
@@ -276,17 +300,18 @@ struct DisplayView: View {
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 118, height: 118)
+                    .frame(width: 148, height: 148)
                     .clipShape(RoundedRectangle(cornerRadius: 2))
             } else {
                 RoundedRectangle(cornerRadius: 2)
                     .fill(LinearGradient(colors: [Color(hex: 0x5d6f55), Color(hex: 0x1e241c)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 118, height: 118)
-                Circle().fill(Theme.lcd.opacity(0.55)).frame(width: 52, height: 52).offset(x: 14, y: -9)
+                    .frame(width: 148, height: 148)
+                Circle().fill(Theme.lcd.opacity(0.55)).frame(width: 64, height: 64).offset(x: 18, y: -11)
             }
         }
-        .frame(width: 120, height: 120)
+        .frame(width: 150, height: 150)
+        .offset(x: -1, y: -1)
         .accessibilityLabel("cover")
     }
 }
@@ -364,34 +389,34 @@ struct LibraryPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 14) {
+            // stien står lysegrå ved album-stregen; mappen vælges i menuen (file › choose music folder … ⌘O)
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
                 SectionTitle(text: "library")
+                    .frame(width: 204, alignment: .leading)
                 Text(library.folderDisplay)
-                    .font(Theme.font(12, .semibold))
-                    .foregroundColor(Theme.secondary)
+                    .font(Theme.font(12))
+                    .foregroundColor(Color(hex: 0x9a9c99))
                     .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 12)
                 Text(status)
                     .font(Theme.font(11))
                     .foregroundColor(Theme.secondary)
                     .lineLimit(1)
-                Spacer(minLength: 8)
-                PushButton(label: "choose folder") { library.chooseFolder() }
-                    .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 4 }
             }
-            .padding(.bottom, 16)
+            .padding(.bottom, 22)
 
             HStack(spacing: 0) {
-                header("artist", .artists).frame(width: 190, alignment: .leading)
-                header("album", .albums).frame(width: 190, alignment: .leading)
+                header("artist", .artists).frame(width: 204, alignment: .leading)
+                header("album", .albums).frame(width: 176, alignment: .leading)
                 header("tracks", .tracks)
                 Spacer()
             }
             HLine().padding(.top, 8)
 
             HStack(alignment: .top, spacing: 0) {
-                artistColumn.frame(width: 176)
+                artistColumn.frame(width: 190)
                 VLine().padding(.trailing, 12)
-                albumColumn.frame(width: 176)
+                albumColumn.frame(width: 162)
                 VLine().padding(.trailing, 12)
                 trackColumn.frame(maxWidth: .infinity)
             }
@@ -429,7 +454,7 @@ struct LibraryPane: View {
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if library.folder == nil {
-                        Text("choose a music folder").font(Theme.font(12)).foregroundColor(Theme.secondary).padding(.top, 6)
+                        Text("choose a music folder · ⌘O").font(Theme.font(12)).foregroundColor(Theme.secondary).padding(.top, 6)
                     }
                     ForEach(browser.artists) { a in
                         Row(text: a.name, marked: browser.artistID == a.id, bold: browser.artistID == a.id)
@@ -578,7 +603,7 @@ struct StreamsPane: View {
                     ForEach(streams.items) { s in
                         let on = player.currentStream?.id == s.id && player.state == .playing
                         HStack(alignment: .center, spacing: 10) {
-                            PushCap(on: on)
+                            SquareKey(on: on, size: 22)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.name.lowercased()).font(Theme.font(12)).lineLimit(1)
                                 Text(shortURL(s.url))
@@ -707,32 +732,32 @@ struct VUOrEQ: View {
     var formatLine: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 12) {
             if eq.showEQ {
                 EQView(eq: eq)
                     .frame(width: 238, height: 86)
             } else {
                 SpectrumView(values: meter.spectrum)
-                    .frame(width: 238, height: 72)
+                    .frame(width: 238, height: 66)
             }
             HStack(spacing: 8) {
                 if eq.showEQ {
                     Button(action: { eq.flat() }) {
-                        Text("flat").font(Theme.font(10))
+                        Text("flat").font(Theme.font(12))
                             .foregroundColor(eq.isFlat ? Theme.lcdDim.opacity(0.5) : Theme.lcdDim)
                     }
                     .buttonStyle(.plain)
                     .disabled(eq.isFlat)
                 } else {
                     Text(formatLine)
-                        .font(Theme.font(10)).foregroundColor(Theme.lcdDim)
+                        .font(Theme.font(12)).foregroundColor(Theme.lcdDim)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
                 Button(action: { eq.showEQ.toggle() }) {
                     Text(eq.showEQ ? "vu" : "eq")
-                        .font(Theme.font(10, .semibold))
+                        .font(Theme.font(12, .semibold))
                         .foregroundColor(eq.isFlat || eq.showEQ ? Theme.lcdDim : Theme.lcd)
                         .fixedSize()
                 }
@@ -741,6 +766,5 @@ struct VUOrEQ: View {
             }
             .frame(width: 238)
         }
-        .padding(.top, eq.showEQ ? 0 : 10)
     }
 }

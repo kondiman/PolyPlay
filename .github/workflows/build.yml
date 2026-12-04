@@ -28,8 +28,12 @@ jobs:
           path: vendor/ffmpeg
           key: ffmpeg-7.1-${{ runner.os }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
 
-      - name: byg ffmpeg (kun første gang, ca. 5-10 min)
-        run: bash scripts/build-ffmpeg.sh
+      - name: byg ffmpeg (kun første gang, ca. 10-15 min)
+        run: |
+          if [ ! -f vendor/ffmpeg/lib/libavformat.dylib ]; then
+            brew install nasm || true   # hurtige x86-rutiner til software-afkoderen
+          fi
+          bash scripts/build-ffmpeg.sh
 
       - name: byg Poly Play.app
         run: bash scripts/bundle.sh

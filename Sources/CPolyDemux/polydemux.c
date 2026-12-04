@@ -369,3 +369,102 @@ int pd_frame_to_nv12(PDHandle *h, uint8_t *y, int ystride, uint8_t *uv, int uvst
         return -2;  // andet billedformat (fx 4:2:2/4:4:4) understøttes ikke
     }
 }
+
+// ---------------------------------------------------------------------------
+// 10-bånds EQ
+
+#define PD_EQ_BANDS 10
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+static const double pd_eq_freqs[PD_EQ_BANDS] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
+
+typedef struct { double b0, b1, b2, a1, a2; int active; } PDBiquad;
+typedef struct { double x1, x2, y1, y2; } PDBiquadState;
+
+struct PDEq {
+    double rate;
+    volatile float target[PD_EQ_BANDS];
+    volatile int dirty;
+    float current[PD_EQ_BANDS];
+    PDBiquad bq[PD_EQ_BANDS];
+    PDBiquadState st[2][PD_EQ_BANDS];
+    double pregain;
+    int any;
+};
+
+PDEq *pd_eq_create(double sample_rate) {
+    PDEq *eq = calloc(1, sizeof(PDEq));
+    if (!eq) return NULL;
+    eq->rate = sample_rate > 0 ? sample_rate : 48000;
+    eq->pregain = 1.0;
+    return eq;
+}
+
+void pd_eq_set(PDEq *eq, const float *gains) {
+    if (!eq || !gains) return;
+    for (int i = 0; i < PD_EQ_BANDS; i++) eq->target[i] = gains[i];
+    eq->dirty = 1;
+}
+
+static void pd_eq_update(PDEq *eq) {
+    eq->dirty = 0;
+    double maxg = 0;
+    eq->any = 0;
+    for (int i = 0; i < PD_EQ_BANDS; i++) {
+        float g = eq->target[i];
+        if (g > 12) g = 12;
+        if (g < -12) g = -12;
+        eq->current[i] = g;
+        PDBiquad *b = &eq->bq[i];
+        double f = pd_eq_freqs[i];
+        if (fabs(g) < 0.05 || f >= eq->rate * 0.45) { b->active = 0; continue; }
+        if (g > maxg) maxg = g;
+        // RBJ peaking-filter, ca. 1 oktav bred
+        double A = pow(10.0, g / 40.0);
+        double w0 = 2.0 * M_PI * f / eq->rate;
+        double alpha = sin(w0) / (2.0 * 1.41);
+        double c = cos(w0);
+        double a0 = 1.0 + alpha / A;
+        b->b0 = (1.0 + alpha * A) / a0;
+        b->b1 = (-2.0 * c) / a0;
+        b->b2 = (1.0 - alpha * A) / a0;
+        b->a1 = (-2.0 * c) / a0;
+        b->a2 = (1.0 - alpha / A) / a0;
+        if (!b->active) {   // nyt filter: start uden gamle tilstande
+            memset(&eq->st[0][i], 0, sizeof(PDBiquadState));
+            memset(&eq->st[1][i], 0, sizeof(PDBiquadState));
+        }
+        b->active = 1;
+        eq->any = 1;
+    }
+    // lidt headroom ved løft, så det ikke klipper
+    eq->pregain = pow(10.0, -(maxg * 0.5) / 20.0);
+}
+
+void pd_eq_process(PDEq *eq, float *buf, int frames) {
+    if (!eq || !buf || frames <= 0) return;
+    if (eq->dirty) pd_eq_update(eq);
+    if (!eq->any) return;
+    for (int ch = 0; ch < 2; ch++) {
+        for (int i = 0; i < PD_EQ_BANDS; i++) {
+            PDBiquad *b = &eq->bq[i];
+            if (!b->active) continue;
+            PDBiquadState *s = &eq->st[ch][i];
+            double x1 = s->x1, x2 = s->x2, y1 = s->y1, y2 = s->y2;
+            for (int n = 0; n < frames; n++) {
+                double x = buf[n * 2 + ch];
+                double y = b->b0 * x + b->b1 * x1 + b->b2 * x2 - b->a1 * y1 - b->a2 * y2;
+                x2 = x1; x1 = x; y2 = y1; y1 = y;
+                buf[n * 2 + ch] = (float)y;
+            }
+            s->x1 = x1; s->x2 = x2; s->y1 = y1; s->y2 = y2;
+        }
+    }
+    if (eq->pregain < 0.999) {
+        float g = (float)eq->pregain;
+        for (int n = 0; n < frames * 2; n++) buf[n] *= g;
+    }
+}
+
+void pd_eq_free(PDEq *eq) { free(eq); }

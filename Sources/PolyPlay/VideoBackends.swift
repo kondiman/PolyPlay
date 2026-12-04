@@ -208,6 +208,9 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
     private var maxVideoFrames = 900
     private let maxAudioSeconds = 30.0
 
+    /// EQ på lyden (anvendes lige før lyden gives til afspilleren, så ændringer høres hurtigt)
+    private var eq: OpaquePointer?
+
     /// software-afkodning (ffmpeg) når Macen ikke har hardware til filen
     private var softwareDecode = false
     private var pixelPool: CVPixelBufferPool?
@@ -245,6 +248,12 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
 
     deinit {
         if let h = handle { pd_close(h) }
+        if let eq { pd_eq_free(eq) }
+    }
+
+    func setEQ(_ gains: [Float]) {
+        guard let eq, gains.count == 10 else { return }
+        gains.withUnsafeBufferPointer { pd_eq_set(eq, $0.baseAddress) }
     }
 
     func prepare() async throws {
@@ -323,6 +332,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
                                               formatDescriptionOut: &afd) == noErr {
                 audioFormat = afd
                 hasAudio = true
+                eq = pd_eq_create(Double(sampleRate))
             }
         }
 
@@ -720,6 +730,7 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
                 return sb
             }
             guard let sb = next else { break }
+            applyEQ(sb)
             audioRenderer.enqueue(sb)
         }
         if locked({ gen == generation && eof && pendingAudio.isEmpty }) {
@@ -798,6 +809,18 @@ final class MKVBackend: VideoBackend, @unchecked Sendable {
                                                           formatDescription: fd, sampleTiming: &timing,
                                                           sampleBufferOut: &sb)
         return st == noErr ? sb : nil
+    }
+
+    /// EQ direkte i lydbidens data (float stereo)
+    private func applyEQ(_ sb: CMSampleBuffer) {
+        guard let eq, let block = CMSampleBufferGetDataBuffer(sb) else { return }
+        var length = 0
+        var ptr: UnsafeMutablePointer<CChar>?
+        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil,
+                                          totalLengthOut: &length, dataPointerOut: &ptr) == kCMBlockBufferNoErr,
+              let ptr else { return }
+        let frames = Int32(CMSampleBufferGetNumSamples(sb))
+        ptr.withMemoryRebound(to: Float.self, capacity: length / 4) { pd_eq_process(eq, $0, frames) }
     }
 
     private func makeBlock(_ data: UnsafePointer<UInt8>, _ size: Int) -> CMBlockBuffer? {

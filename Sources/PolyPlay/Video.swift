@@ -47,6 +47,10 @@ final class VideoController: ObservableObject {
         player.$volume
             .sink { [weak self] v in self?.backend?.setVolume(Float(v * v)) }
             .store(in: &cancellables)
+        // EQ'en gælder også filmlyd (mkv)
+        EQSettings.shared.$gains
+            .sink { [weak self] g in (self?.backend as? MKVBackend)?.setEQ(g) }
+            .store(in: &cancellables)
         // starter man musik, lukker filmen
         player.$state
             .sink { [weak self] s in
@@ -110,6 +114,7 @@ final class VideoController: ObservableObject {
                 self.aspect = current.aspect
                 let vol = self.player?.volume ?? 0.7
                 current.setVolume(Float(vol * vol))
+                (current as? MKVBackend)?.setEQ(EQSettings.shared.gains)
                 if self.isActive {
                     self.inlineSurface?.attach(current.layer)
                 } else {

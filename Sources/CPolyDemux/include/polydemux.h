@@ -85,6 +85,17 @@ void pd_set_skip(PDHandle *h, int level);
 /// Kopiér seneste afkodede billede (fra pd_decode_receive) til NV12 (8-bit, bi-planar). 0 = ok.
 int pd_frame_to_nv12(PDHandle *h, uint8_t *y, int ystride, uint8_t *uv, int uvstride, int width, int height);
 
+// ---------------------------------------------------------------------------
+// 10-bånds EQ (peaking-filtre) til float stereo interleaved
+
+typedef struct PDEq PDEq;
+
+PDEq *pd_eq_create(double sample_rate);
+/// gains: 10 værdier i dB (±12). Kan kaldes fra en anden tråd end process.
+void pd_eq_set(PDEq *eq, const float *gains);
+void pd_eq_process(PDEq *eq, float *interleaved_stereo, int frames);
+void pd_eq_free(PDEq *eq);
+
 #ifdef __cplusplus
 }
 #endif

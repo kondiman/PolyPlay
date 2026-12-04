@@ -262,15 +262,7 @@ struct DisplayView: View {
     }
 
     private var vu: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SpectrumView(values: meter.spectrum)
-                .frame(width: 238, height: 72)
-            Text(formatLine)
-                .font(Theme.font(10)).foregroundColor(Theme.lcdDim)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .padding(.top, 10)
+        VUOrEQ(meter: meter, eq: EQSettings.shared, formatLine: formatLine)
     }
 
     private var cover: some View {
@@ -701,5 +693,51 @@ struct StreamDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         dragging = nil
         return true
+    }
+}
+
+// MARK: - vu-meter eller eq (skiftes med den lille tekst nederst til højre)
+
+struct VUOrEQ: View {
+    @ObservedObject var meter: Meter
+    @ObservedObject var eq: EQSettings
+    var formatLine: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if eq.showEQ {
+                EQView(eq: eq)
+                    .frame(width: 238, height: 86)
+            } else {
+                SpectrumView(values: meter.spectrum)
+                    .frame(width: 238, height: 72)
+            }
+            HStack(spacing: 8) {
+                if eq.showEQ {
+                    Button(action: { eq.flat() }) {
+                        Text("flat").font(Theme.font(10))
+                            .foregroundColor(eq.isFlat ? Theme.lcdDim.opacity(0.5) : Theme.lcdDim)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(eq.isFlat)
+                } else {
+                    Text(formatLine)
+                        .font(Theme.font(10)).foregroundColor(Theme.lcdDim)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Button(action: { eq.showEQ.toggle() }) {
+                    Text(eq.showEQ ? "vu" : "eq")
+                        .font(Theme.font(10, .semibold))
+                        .foregroundColor(eq.isFlat || eq.showEQ ? Theme.lcdDim : Theme.lcd)
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(eq.showEQ ? "show vu meter" : "show equalizer")
+            }
+            .frame(width: 238)
+        }
+        .padding(.top, eq.showEQ ? 0 : 10)
     }
 }

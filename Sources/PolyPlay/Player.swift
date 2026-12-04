@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import Accelerate
 import AppKit
+import Combine
 import MediaToolbox
 import CoreMedia
 
@@ -248,6 +249,9 @@ final class Player: NSObject, ObservableObject {
     // motor til lokale filer
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
+    /// 10-bånds EQ mellem afspiller og mixer
+    private let eqUnit = AVAudioUnitEQ(numberOfBands: 10)
+    private var eqSub: AnyCancellable?
     private var file: AVAudioFile?
     private var seekFrame: AVAudioFramePosition = 0
     private var generation = 0
@@ -276,7 +280,19 @@ final class Player: NSObject, ObservableObject {
             volume = UserDefaults.standard.double(forKey: "volume")
         }
         engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: nil)
+        engine.attach(eqUnit)
+        for (i, f) in EQSettings.frequencies.enumerated() {
+            let b = eqUnit.bands[i]
+            b.filterType = .parametric
+            b.frequency = f
+            b.bandwidth = 1.0
+            b.gain = 0
+            b.bypass = false
+        }
+        engine.connect(node, to: eqUnit, format: nil)
+        engine.connect(eqUnit, to: engine.mainMixerNode, format: nil)
+        applyEQ(EQSettings.shared.gains)
+        eqSub = EQSettings.shared.$gains.sink { [weak self] g in self?.applyEQ(g) }
         applyVolume()
 
 
@@ -441,7 +457,9 @@ final class Player: NSObject, ObservableObject {
             let f = try AVAudioFile(forReading: track.url)
             file = f
             engine.disconnectNodeOutput(node)
-            engine.connect(node, to: engine.mainMixerNode, format: f.processingFormat)
+            engine.disconnectNodeOutput(eqUnit)
+            engine.connect(node, to: eqUnit, format: f.processingFormat)
+            engine.connect(eqUnit, to: engine.mainMixerNode, format: f.processingFormat)
             node.pan = Float(balance * 2 - 1)
             try startEngine()
             duration = Double(f.length) / f.processingFormat.sampleRate
@@ -605,11 +623,22 @@ final class Player: NSObject, ObservableObject {
         generation += 1
         node.stop()
         engine.disconnectNodeOutput(node)
-        engine.connect(node, to: engine.mainMixerNode, format: f.processingFormat)
+        engine.disconnectNodeOutput(eqUnit)
+        engine.connect(node, to: eqUnit, format: f.processingFormat)
+        engine.connect(eqUnit, to: engine.mainMixerNode, format: f.processingFormat)
         tapInstalled = false
         try? startEngine()
         schedule(from: AVAudioFramePosition(position * f.processingFormat.sampleRate))
         if wasPlaying { node.play() }
+    }
+
+    private func applyEQ(_ gains: [Float]) {
+        for (i, g) in gains.enumerated() where i < eqUnit.bands.count {
+            eqUnit.bands[i].gain = g
+            eqUnit.bands[i].bypass = abs(g) < 0.05
+        }
+        // headroom ved løft, så det ikke klipper
+        eqUnit.globalGain = -max(0, gains.max() ?? 0) * 0.5
     }
 
     private var gain: Float { Float(volume * volume) }

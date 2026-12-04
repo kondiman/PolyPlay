@@ -48,7 +48,7 @@ struct LibraryCache: Codable {
 
 @MainActor
 final class Library: ObservableObject {
-    nonisolated static let supported: Set<String> = ["mp3", "mp4", "m4a", "wav", "aif", "aiff", "aac"]
+    nonisolated static let supported: Set<String> = ["mp3", "mp4", "m4a", "wav", "aif", "aiff", "aac", "flac"]
 
     @Published private(set) var artists: [Artist] = []
     @Published private(set) var folder: URL?
@@ -229,7 +229,7 @@ final class Library: ObservableObject {
         var year = ""
 
         let asset = AVURLAsset(url: url)
-        if let loaded = try? await asset.load(.commonMetadata, .duration) {
+        if url.pathExtension.lowercased() != "flac", let loaded = try? await asset.load(.commonMetadata, .duration) {
             let (common, dur) = loaded
             duration = dur.seconds.isFinite ? dur.seconds : 0
             for item in common {
@@ -246,6 +246,17 @@ final class Library: ObservableObject {
                 default: break
                 }
             }
+        }
+        // flac: tags (vorbis comments) og længde læses direkte fra filen
+        if url.pathExtension.lowercased() == "flac", let f = FLACInfo.read(url) {
+            if let s = f.tags["title"] { title = s }
+            if let s = f.tags["artist"] ?? f.tags["albumartist"] { artist = s }
+            if let s = f.tags["album"] { album = s }
+            if let s = f.tags["tracknumber"], let n = Int(s.split(separator: "/").first ?? ""), n > 0 { number = n }
+            if let s = f.tags["date"] ?? f.tags["year"], Int(s.prefix(4)) != nil { year = String(s.prefix(4)) }
+            if f.duration > 0 { duration = f.duration }
+            return Track(url: url, title: title, artist: artist, album: album, number: number,
+                         duration: duration, year: year, genre: cleanGenre(f.tags["genre"] ?? ""))
         }
         let extra = await extraTags(asset)
         if number == 0, let n = extra.number { number = n }
@@ -337,7 +348,9 @@ final class Library: ObservableObject {
 
     nonisolated static func loadArtwork(for track: Track) async -> NSImage? {
         let folder = track.url.deletingLastPathComponent()
-        // 1) indlejret cover
+        // 1) indlejret cover (flac: picture-blokken)
+        if track.url.pathExtension.lowercased() == "flac",
+           let d = FLACInfo.read(track.url, wantPicture: true)?.picture, let img = NSImage(data: d) { return img }
         let asset = AVURLAsset(url: track.url)
         if let common = try? await asset.load(.commonMetadata) {
             for item in common where item.commonKey == .commonKeyArtwork {

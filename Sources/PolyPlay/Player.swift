@@ -463,8 +463,11 @@ final class Player: NSObject, ObservableObject {
             node.pan = Float(balance * 2 - 1)
             try startEngine()
             duration = Double(f.length) / f.processingFormat.sampleRate
+            let asbd = f.fileFormat.streamDescription.pointee
             (formatInfo, formatInfo2) = Player.describe(url: track.url, rate: f.fileFormat.sampleRate,
-                                                        channels: Int(f.fileFormat.channelCount), duration: duration)
+                                                        channels: Int(f.fileFormat.channelCount), duration: duration,
+                                                        codec: asbd.mFormatID, flags: asbd.mFormatFlags,
+                                                        bits: asbd.mBitsPerChannel)
             schedule(from: 0)
             if autoplay { node.play(); state = .playing } else { state = .stopped }
         } catch {
@@ -720,9 +723,11 @@ final class Player: NSObject, ObservableObject {
         streamTitle = s.lowercased()
     }
 
-    static func describe(url: URL, rate: Double, channels: Int, duration: Double) -> (String, String) {
-        var first = [url.pathExtension.lowercased()]
-        let compressed = ["mp3", "m4a", "mp4", "aac"].contains(first[0])
+    static func describe(url: URL, rate: Double, channels: Int, duration: Double,
+                         codec: AudioFormatID = 0, flags: AudioFormatFlags = 0, bits: UInt32 = 0) -> (String, String) {
+        let lossless = codec == kAudioFormatAppleLossless || codec == kAudioFormatFLAC
+        var first = [codec == kAudioFormatAppleLossless ? "alac" : url.pathExtension.lowercased()]
+        let compressed = ["mp3", "m4a", "mp4", "aac", "flac", "alac"].contains(first[0])
         if compressed, duration > 0,
            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
             let kbps = Int((Double(size) * 8 / duration / 1000).rounded())
@@ -733,6 +738,20 @@ final class Player: NSObject, ObservableObject {
             let k = rate / 1000
             second.append(k == k.rounded() ? "\(Int(k)) khz" : String(format: "%.1f khz", k))
         }
+        // bitdybde: alac/flac gemmer den i flags, pcm (wav/aiff) i mBitsPerChannel
+        var depth = 0
+        if lossless {
+            switch flags {          // kAppleLosslessFormatFlag_16/20/24/32BitSourceData
+            case 1: depth = 16
+            case 2: depth = 20
+            case 3: depth = 24
+            case 4: depth = 32
+            default: depth = 0
+            }
+        } else if codec == kAudioFormatLinearPCM {
+            depth = Int(bits)
+        }
+        if depth > 0 { second.append("\(depth) bit") }
         if channels > 0 { second.append(channels == 1 ? "mono" : "stereo") }
         return (first.joined(separator: " · "), second.joined(separator: " · "))
     }

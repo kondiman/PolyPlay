@@ -2,7 +2,7 @@
 
 En lille, enkel musikafspiller til macOS. Peg den på din musikmappe, browse kunstner → album → numre og spil. Ingen historik, ingen playlister, intet bibliotek at vedligeholde. Plus en favoritliste med internetradio.
 
-- Formater: mp3, mp4, m4a, wav (og aiff/aac)
+- Formater: mp3, mp4, m4a (aac og alac), wav, flac (og aiff)
 - Kræver macOS 12 Monterey eller nyere, Apple silicon eller Intel
 
 ## Film

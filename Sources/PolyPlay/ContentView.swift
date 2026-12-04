@@ -226,7 +226,9 @@ struct ContrastKnob: View {
         case .blue: return "blue"
         case .white: return "white on black"
         case .arctic: return "black on white"
-        case .orange: return "orange"
+        case .yellow: return "yellow (mpc1000)"
+        case .oled: return "oled (mpc500)"
+        case .navy: return "navy (mpc1000)"
         }
     }
 }

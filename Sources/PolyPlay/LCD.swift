@@ -149,6 +149,18 @@ struct LCDGrid {
         }
     }
 
+    /// tændt blok bag tæller og titel (som markeringen på mpc1000); teksten skæres ud i baggrundsfarven
+    static func addBlock(_ p: inout LCDDots) {
+        let x0 = x(0) - 4 * dot, y0 = y(0) - 2 * dot
+        let x1 = x(44), y1 = y(2) + dot
+        let nx = Int(((x1 - x0) / dot).rounded()), ny = Int(((y1 - y0) / dot).rounded())
+        for j in 0...ny {
+            for i in 0...nx {
+                p.addRect(CGRect(x: x0 + CGFloat(i) * dot, y: y0 + CGFloat(j) * dot, width: dotSize, height: dotSize))
+            }
+        }
+    }
+
     /// én prikrække (5 prikker) i et felt
     static func addDotRow(_ p: inout LCDDots, col: Int, row: Int, ry: Int) {
         let oy = y(row) + CGFloat(ry) * dot
@@ -161,7 +173,7 @@ struct LCDGrid {
 // MARK: - farver: de udskiftnings-lcd'er folk sætter i deres gamle akai'er
 
 enum LCDPalette: String, CaseIterable {
-    case green, red, blue, white, arctic, orange
+    case green, red, blue, white, arctic, yellow, oled, navy
 
     /// baggrund, tændte prikker, slukkede prikker, glød
     var colors: (bg: UInt32, on: UInt32, ghost: UInt32, glow: Double) {
@@ -171,7 +183,9 @@ enum LCDPalette: String, CaseIterable {
         case .blue:   return (0x1d3bd0, 0xeef3ff, 0x2a4ae0, 0.25)   // hvid på blå (mpc60 mk2 / 3000)
         case .white:  return (0x060707, 0xf2f4f3, 0x131515, 0.35)   // hvid på sort
         case .arctic: return (0xdfe4e3, 0x16191b, 0xcfd5d4, 0.00)   // sort på hvid
-        case .orange: return (0x0d0803, 0xff9a26, 0x1c1206, 0.50)   // orange på sort
+        case .yellow: return (0xcde82c, 0x1d2a0a, 0xbcd626, 0.00)   // mpc1000: mørk skrift på gulgrøn
+        case .oled:   return (0x020504, 0x43ecc4, 0x07110f, 0.50)   // mpc500: turkis oled på sort
+        case .navy:   return (0x0b0f2c, 0xc9d3ff, 0x161c42, 0.35)   // mpc1000 sort: lyseblå på mørk blå
         }
     }
 
@@ -243,7 +257,7 @@ struct MPCDisplayView: View {
             cover.offset(x: 16, y: 16)
             GhostGrid(color: colors.ghost).equatable()
             // faste tekster: tegnes kun om når de ændrer sig
-            LCDTextLayer(lines: staticLines, colors: colors).equatable()
+            LCDTextLayer(lines: staticLines, colors: colors, block: true).equatable()
             // lange stream-titler ruller tegn for tegn hen over de store felter
             if let roll = rollingTitle {
                 TimelineView(.periodic(from: Date(), by: Self.rollStep)) { tl in
@@ -319,9 +333,8 @@ struct MPCDisplayView: View {
     private func vuCount(_ i: Int) -> Int {
         let s = meter.spectrum
         guard s.count > i, player.state == .playing else { return 0 }
-        // opløsning i prikkolonner: 5 pr. blok, så den sidste blok kan være delvist tændt
-        let cols = Self.vuBlocks * 5
-        return max(0, min(cols, Int((Float(cols) * s[i]).rounded())))
+        // hele blokke
+        return max(0, min(Self.vuBlocks, Int((Float(Self.vuBlocks) * s[i]).rounded())) * 5
     }
 
     /// track-baren går en prik frem ad gangen (5 prikker pr. felt; mellemrummene forbliver mørke)
@@ -449,14 +462,22 @@ private func drawLit(_ ctx: GraphicsContext, _ dots: LCDDots, _ colors: LCDColor
 private struct LCDTextLayer: View, Equatable {
     var lines: [LCDLine]
     var colors: LCDColors
+    var block = false
     var body: some View {
         Canvas { ctx, _ in
-            var p = LCDDots()
-            for l in lines {
-                if l.big { LCDGrid.addBigText(&p, l.text, col: l.col, row: l.row) }
-                else { LCDGrid.addText(&p, l.text, col: l.col, row: l.row) }
+            if block {
+                var b = LCDDots()
+                LCDGrid.addBlock(&b)
+                drawLit(ctx, b, colors)
             }
-            drawLit(ctx, p, colors)
+            var lit = LCDDots(), cut = LCDDots()
+            for l in lines {
+                // store tegn (tæller/titel) står inverteret i blokken
+                if l.big { LCDGrid.addBigText(&cut, l.text, col: l.col, row: l.row) }
+                else { LCDGrid.addText(&lit, l.text, col: l.col, row: l.row) }
+            }
+            drawLit(ctx, lit, colors)
+            cut.fill(ctx, colors.bg)
         }
         .allowsHitTesting(false)
     }
@@ -470,9 +491,10 @@ private struct LCDClockLayer: View, Equatable {
 
     var body: some View {
         Canvas { ctx, _ in
-            var p = LCDDots()
-            LCDGrid.addBigText(&p, counter, col: MPCDisplayView.leftCol, row: 0)
+            var cut = LCDDots(), p = LCDDots()
+            LCDGrid.addBigText(&cut, counter, col: MPCDisplayView.leftCol, row: 0)
             LCDGrid.addText(&p, time, col: MPCDisplayView.leftCol, row: 3)
+            cut.fill(ctx, colors.bg)        // inverteret i blokken
             drawLit(ctx, p, colors)
         }
         .allowsHitTesting(false)

@@ -105,10 +105,18 @@ actor BeatAnalyzer {
         for i in 1..<(nov.count - 1) {
             guard nov[i] > nov[i - 1], nov[i] >= nov[i + 1] else { continue }
             let lo = max(0, i - w), hi = min(nov.count, i + w)
-            let win = nov[lo..<hi]
-            let mean = win.reduce(0, +) / Float(win.count)
-            let sd = sqrt(win.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(win.count))
-            if nov[i] > mean + 1.5 * sd, nov[i] > 0.15, i - lastKick > 18 {
+            let count = Float(hi - lo)
+            var sum: Float = 0
+            for j in lo..<hi { sum += nov[j] }
+            let mean: Float = sum / count
+            var sq: Float = 0
+            for j in lo..<hi {
+                let dev: Float = nov[j] - mean
+                sq += dev * dev
+            }
+            let sd: Float = (sq / count).squareRoot()
+            let limit: Float = mean + 1.5 * sd
+            if nov[i] > limit, nov[i] > 0.15, i - lastKick > 18 {
                 kicks.append(Double(i) * hop)
                 lastKick = i
             }

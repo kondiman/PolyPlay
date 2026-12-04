@@ -70,12 +70,9 @@ open "build/PolyPlay.app"
 
 ## Visuals
 
-Abstrakte, dæmpede visuals ud fra coveret, koblet til musikken (Core Image på grafikkortet):
+Abstrakte, monokrome og lidt dystopiske visuals af kunstneren (sort-hvid, bloom, knuste sorte), koblet til musikken (Core Image på grafikkortet). Ingen tekst – kun billedet.
 
-- **starter af sig selv** når musikken spiller og Mac'en ikke er rørt: efter **2 min** i playerens vindue, efter **5 min** i fuld skærm. **Klik på coveret** starter dem med det samme.
-- **stopper** ved enhver tast, klik eller musebevægelse.
-- **billeder omkring albummet:** ud over coveret henter visuals koncertfotos fra albummets tid (turnéen, fra Wikimedia Commons – frie billeder) og singler/udgivelser fra samme periode (Apples musikdatabase), plus billeder ud fra titlen ("time" -> ure, "money" -> penge; Wikimedia Commons, helst udvalgte "quality images"). Der skiftes billede ved hvert sceneskift; hvilket billede der bruges står småt i hjørnet (fx "live · 1998").
-- **kobling til lyden:** stortrommen findes af bassen (dobbelteksponering, pixels på 4-slaget); mellemtonerne giver flydende bølger; diskanten giver korn; tempo og energi vælger scener.
-- **scener** (skifter hver anden takt, med farve-flash og blur): tåge med ekko · spektrallinjer (en søjle pr. frekvensbånd, coveret ses gennem linjerne over et mørkt, vredet ekko) · blokke der bytter plads · linjer der brækker op · billedet vredet i stumper.
-- **mood:** rolig/ambient musik giver mest tåge og spektrallinjer med lange spor; hård og hurtig musik giver brud, stumper og pixels. Mørk klang giver dybere rød i flashene.
-
+- **starter af sig selv** når musikken spiller og Mac'en ikke er rørt: efter **2 min** i playerens vindue, efter **5 min** i fuld skærm. **Klik på coveret** starter dem med det samme. Enhver tast, klik eller musebevægelse stopper dem.
+- **billeder af kunstneren:** coveret, billederne fra nummerets (eller albummets) side på Wikipedia, koncertfotos fra albummets tid (Wikimedia Commons) og udgivelser fra samme periode (Apples musikdatabase).
+- **greb fra videoredigering:** langsom push-in og lange dissolves · dobbelteksponering af to billeder · sort-hvid med høj kontrast og lysglimt på slaget · monotone i kold sort-blå/grå med fokus-træk på slaget · diptykon i 2.35:1 med klip på takten · ude af kontekst: små udsnit forstørret op, nyt udsnit på hvert slag · grafiske brud: hårde sorte/hvide bjælker på slaget · let signal-glitch (kun i hård musik). Ingen bøjning af billedet.
+- **kobling til lyden:** stortrommen findes af bassen; diskanten giver korn; tempo og energi vælger greb (rolig musik: dissolves og dobbelteksponering; hård musik: kontrast, klip og glitch). Sceneskift hver anden takt med et koldt, hvidt flash.

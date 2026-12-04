@@ -118,36 +118,16 @@ final class VisualsController: ObservableObject {
 // MARK: - visning
 
 /// billedet fra motoren + kunstner · titel, småt i hjørnet
+/// kun billedet – ingen tekst
 struct VisualsScreen: View {
     @ObservedObject var engine: VisualsEngine
     @ObservedObject var player: Player
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            VisualsLayerView(engine: engine)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(caption)
-                    .font(Theme.font(12))
-                    .foregroundColor(Color.white.opacity(0.45))
-                if !engine.label.isEmpty {
-                    Text(engine.label)
-                        .font(Theme.font(11))
-                        .foregroundColor(Color.white.opacity(0.28))
-                        .transition(.opacity)
-                }
-            }
-            .padding(.leading, 36)
-            .padding(.bottom, 30)
-        }
-        .background(Color.black)
-        .contentShape(Rectangle())
-        .onTapGesture { VisualsController.shared.stop() }
-    }
-
-    private var caption: String {
-        if let t = player.current { return t.artist.lowercased() + " · " + t.title.lowercased() }
-        if let p = player.streamParts { return p.artist + " · " + p.title }
-        return player.currentStream?.name.lowercased() ?? ""
+        VisualsLayerView(engine: engine)
+            .background(Color.black)
+            .contentShape(Rectangle())
+            .onTapGesture { VisualsController.shared.stop() }
     }
 }
 
@@ -179,8 +159,13 @@ struct VisualsLayerView: NSViewRepresentable {
 final class VisualsEngine: ObservableObject {
     /// hvilket billede der bruges lige nu (fx "live · 1998"); tom = albummets cover
     @Published private(set) var label = ""
+    /// en linje af historien bag nummeret (skifter ved sceneskift)
+    @Published private(set) var storyLine = ""
+    private var story: [String] = []
+    private var storyIdx = -1
 
-    enum Scene: CaseIterable { case fog, spectral, blocks, breakup, shards }
+    /// klassiske greb fra videoredigering
+    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail }
 
     let size = CGSize(width: 1280, height: 720)
     private var rect: CGRect { CGRect(origin: .zero, size: size) }
@@ -199,6 +184,9 @@ final class VisualsEngine: ObservableObject {
     private var pool: [ArtistImage] = []
     private var poolKey = ""
     private var poolIdx = -1
+    private var dissolveFrom: CIImage?
+    private var dissolveStart: Double = 0
+    private var preparedCache: [ObjectIdentifier: (base: CIImage, soft: CIImage)] = [:]
 
     // analyse af musikken
     private var t: Double = 0
@@ -210,7 +198,7 @@ final class VisualsEngine: ObservableObject {
     private var brightAvg: Float = 0.3
     private var onsetsRecent: [Double] = []
     private var flash: Double = 0
-    private var scene: Scene = .fog
+    private var scene: Scene = .dissolve
     private var sceneStart: Double = 0
     private var sceneBeat = 0
 
@@ -241,8 +229,11 @@ final class VisualsEngine: ObservableObject {
         t += 1.0 / 30.0
         loadPool(player)
         let chosen = (poolIdx >= 0 && poolIdx < pool.count) ? pool[poolIdx].image : player.artwork
+        let nextIdx = pool.isEmpty ? -1 : (poolIdx + 1 >= pool.count ? -1 : poolIdx + 1)
+        let other = nextIdx >= 0 ? pool[nextIdx].image : player.artwork
         prepareSource(chosen)
         guard let base, let soft else { return }
+        let otherImg = prepared(other)?.base ?? base
 
         // --- lyd -> tal
         let s = player.meter.spectrum
@@ -282,25 +273,43 @@ final class VisualsEngine: ObservableObject {
             flash = intensity > 0.25 ? 1 : 0.6
             // næste billede fra albummets univers; efter det sidste tilbage til coveret
             if !pool.isEmpty {
+                dissolveFrom = prev
+                dissolveStart = t
                 poolIdx = poolIdx + 1 >= pool.count ? -1 : poolIdx + 1
                 label = poolIdx >= 0 ? pool[poolIdx].label : ""
             }
+
         }
         flash = max(0, flash - 1.0 / 30.0 / 0.6)
 
         // --- billedet
-        var img = drift(base, soft, mid: mid)
+        let hit = exp(-sinceBeat * 4)                       // 1 på slaget, falder hurtigt
+        var img = drift(base, soft)
         switch scene {
-        case .fog: break
-        case .spectral: img = spectral(img, spec: s, bass: bass)
-        case .blocks: img = blocks(img, seed: beat, since: sinceBeat)
-        case .breakup: img = breakup(img, seed: beat, since: sinceBeat, bass: bass)
-        case .shards: img = shards(img, seed: beat, bass: bass, since: sinceBeat)
+        case .dissolve: break
+        case .exposure: img = exposure(img, otherImg)
+        case .mono: img = mono(img, hit: hit)
+        case .duotone: img = duotone(img, hit: hit, dark: dark)
+        case .diptych: img = diptych(img, otherImg, swap: (beat / 4) % 2 == 1)
+        case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
+        case .detail: img = detail(base, seed: beat)
+        }
+
+        // grafiske brud: på slaget skærer sorte (af og til hvide) bjælker hårdt gennem billedet
+        if sinceBeat < 0.12, intensity > 0.2, pos % 2 == 1 {
+            img = graphicBreak(img, seed: beat)
+        }
+
+        // skift af billede: lang dissolve (eller hårdt klip i de grafiske scener)
+        if let from = dissolveFrom {
+            let k = (t - dissolveStart) / 2.4
+            if k >= 1 || scene == .mono || scene == .glitch { dissolveFrom = nil }
+            else { img = mix(from, img, CGFloat(k * k * (3 - 2 * k))) }
         }
 
         // dobbelteksponering på stortrommen
         if sinceBeat < 0.5 {
-            let k = CGFloat(1 - sinceBeat / 0.5) * 0.45
+            let k = CGFloat(1 - sinceBeat / 0.5) * 0.25
             let a = Double(beat) * 2.4
             let ghost = img.transformed(by: CGAffineTransform(translationX: CGFloat(cos(a)) * 40, y: CGFloat(sin(a)) * 26))
             let lit = ghost.applyingFilter("CILightenBlendMode", parameters: [kCIInputBackgroundImageKey: img])
@@ -309,12 +318,12 @@ final class VisualsEngine: ObservableObject {
 
         // efterslæb: tidligere billeder hænger ved (længere spor når det er roligt)
         if let prev {
-            let keep = scene == .fog || scene == .spectral ? 0.72 - 0.25 * intensity : 0.45 - 0.2 * intensity
+            let keep = scene == .dissolve || scene == .exposure ? 0.6 - 0.2 * intensity : 0.3 - 0.15 * intensity
             img = mix(img, prev, CGFloat(keep))
         }
 
         // pixels på 4-slaget (kun når der er gang i den)
-        if pos == 3, sinceBeat < 0.3, intensity > 0.3 {
+        if pos == 3, sinceBeat < 0.3, intensity > 0.7, scene == .glitch {
             let k = 1 - sinceBeat / 0.3
             img = img.applyingFilter("CIPixellate", parameters: [
                 "inputScale": 8 + 40 * k, "inputCenter": CIVector(x: 0, y: 0)]).cropped(to: rect)
@@ -324,9 +333,10 @@ final class VisualsEngine: ObservableObject {
         if flash > 0.01 {
             let k = CGFloat(pow(flash, 2))
             let bl = img.clampedToExtent().applyingGaussianBlur(sigma: Double(4 + 26 * k)).cropped(to: rect)
-            let c0 = dark ? CIColor(red: 0.45, green: 0.06, blue: 0.05) : CIColor(red: 0.78, green: 0.22, blue: 0.10)
+            // koldt, næsten hvidt udbrud – ingen farver
+            let c0 = dark ? CIColor(red: 0.0, green: 0.0, blue: 0.0) : CIColor(red: 0.05, green: 0.06, blue: 0.07)
             let tint = bl.applyingFilter("CIFalseColor", parameters: [
-                "inputColor0": c0, "inputColor1": CIColor(red: 0.98, green: 0.91, blue: 0.80)])
+                "inputColor0": c0, "inputColor1": CIColor(red: 0.96, green: 0.97, blue: 1.0)])
             img = mix(img, tint, k * 0.85)
         }
 
@@ -341,7 +351,10 @@ final class VisualsEngine: ObservableObject {
             .cropped(to: rect)
         if let grain { img = grain.composited(over: img) }
 
-        img = img.applyingFilter("CIVignette", parameters: ["inputIntensity": 0.7, "inputRadius": 1.6]).cropped(to: rect)
+        // bloom: højlys der gløder, mere på bassen
+        img = img.applyingFilter("CIBloom", parameters: ["inputRadius": 14 + 10 * Double(bass),
+                                                         "inputIntensity": 0.55 + 0.5 * Double(bass)]).cropped(to: rect)
+        img = img.applyingFilter("CIVignette", parameters: ["inputIntensity": 0.95, "inputRadius": 1.5]).cropped(to: rect)
 
         guard let cg = ctx.createCGImage(img, from: rect) else { return }
         prev = CIImage(cgImage: cg)
@@ -353,11 +366,13 @@ final class VisualsEngine: ObservableObject {
 
     private func loadPool(_ player: Player) {
         let artist: String
+        var album = ""
         var title = ""
         var year = 0
         if let t = player.current {
             artist = t.artist
             title = t.title
+            album = t.album
             year = Int(t.year.prefix(4)) ?? 0
         } else if let p = player.streamParts {
             artist = p.artist
@@ -371,23 +386,27 @@ final class VisualsEngine: ObservableObject {
         pool = []
         poolIdx = -1
         label = ""
+        story = []
+        storyIdx = -1
+        storyLine = ""
         guard !artist.isEmpty else { return }
         Task { [weak self] in
-            let imgs = await ArtistImages.shared.images(for: artist, title: title, year: year)
+            let w = await ArtistImages.shared.world(artist: artist, title: title, album: album, year: year)
             guard let self, self.poolKey == key else { return }
-            self.pool = imgs
+            self.pool = w.images
+            self.story = w.story
         }
     }
 
     private func pickScene(_ intensity: Double) -> Scene {
         let pool: [Scene]
         switch intensity {
-        case ..<0.33: pool = [.fog, .spectral, .fog, .shards]
-        case ..<0.66: pool = [.spectral, .blocks, .shards, .fog]
-        default:      pool = [.breakup, .shards, .blocks, .spectral]
+        case ..<0.33: pool = [.dissolve, .exposure, .duotone, .detail]
+        case ..<0.66: pool = [.exposure, .duotone, .diptych, .mono, .detail]
+        default:      pool = [.mono, .diptych, .glitch, .detail, .duotone]
         }
-        var next = pool.randomElement() ?? .fog
-        if next == scene { next = pool.randomElement() ?? .fog }
+        var next = pool.randomElement() ?? .dissolve
+        if next == scene { next = pool.randomElement() ?? .dissolve }
         return next
     }
 
@@ -396,110 +415,138 @@ final class VisualsEngine: ObservableObject {
     private func prepareSource(_ art: NSImage?) {
         if base != nil, art === srcNS { return }
         srcNS = art
+        guard let p = prepared(art) else { return }
+        base = p.base
+        soft = p.soft
+    }
+
+    /// billedet tilpasset skærmen, dæmpet og varmt (gemmes, så skift er gratis)
+    private func prepared(_ art: NSImage?) -> (base: CIImage, soft: CIImage)? {
+        if let art, let hit = preparedCache[ObjectIdentifier(art)] { return hit }
         var src: CIImage
         if let art, let cg = art.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             src = CIImage(cgImage: cg)
         } else {
-            // intet cover: en blød gradient, så der stadig er noget at arbejde med
             src = CIFilter(name: "CILinearGradient", parameters: [
                 "inputPoint0": CIVector(x: 0, y: 0), "inputPoint1": CIVector(x: 0, y: 720),
                 "inputColor0": CIColor(red: 0.12, green: 0.11, blue: 0.10),
                 "inputColor1": CIColor(red: 0.80, green: 0.76, blue: 0.70)])?.outputImage?
                 .cropped(to: CGRect(x: 0, y: 0, width: 720, height: 720)) ?? CIImage(color: .gray).cropped(to: rect)
         }
-        // fyld billedet (lidt større end skærmen, så der er plads til at drive)
         let e = src.extent
-        let scale = max(size.width / e.width, size.height / e.height) * 1.18
+        let scale = max(size.width / e.width, size.height / e.height) * 1.12
         src = src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let ne = src.extent
         src = src.transformed(by: CGAffineTransform(translationX: (size.width - ne.width) / 2, y: (size.height - ne.height) / 2))
-        // dæmpede, varme farver: creme / umbra / grå
-        src = src.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.32, "inputContrast": 1.05])
+        // sort-hvid, lidt koldt, sorte knust ned: dystopisk og grafisk
+        src = src.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.0, "inputContrast": 1.3,
+                                                                 "inputBrightness": -0.04])
             .applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 0.95, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: 0.92, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: 0.86, w: 0),
-                "inputBiasVector": CIVector(x: 0.04, y: 0.035, z: 0.03, w: 0)])
-        base = src.clampedToExtent()
-        soft = src.clampedToExtent().applyingGaussianBlur(sigma: 16)
+                "inputRVector": CIVector(x: 0.96, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: 0.98, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: 1.0, w: 0),
+                "inputBiasVector": CIVector(x: -0.02, y: -0.015, z: 0, w: 0)])
+        let out = (base: src.clampedToExtent(), soft: src.clampedToExtent().applyingGaussianBlur(sigma: 16))
+        if let art {
+            if preparedCache.count > 24 { preparedCache.removeAll() }
+            preparedCache[ObjectIdentifier(art)] = out
+        }
+        return out
     }
 
-    /// langsom drift + flydende bølger efter mellemtonerne
-    private func drift(_ b: CIImage, _ s: CIImage, mid: Float) -> CIImage {
-        let dx = CGFloat(sin(t * 0.17)) * 60, dy = CGFloat(cos(t * 0.13)) * 34
-        let z = 1 + CGFloat(sin(t * 0.21)) * 0.05
+    /// langsom push-in og drift (som et kamera), ingen bøjning af billedet
+    private func drift(_ b: CIImage, _ s: CIImage) -> CIImage {
+        let dx = CGFloat(sin(t * 0.11)) * 40, dy = CGFloat(cos(t * 0.09)) * 22
+        let z = 1.02 + CGFloat((t - sceneStart).truncatingRemainder(dividingBy: 40)) * 0.0025
         let tr = CGAffineTransform(translationX: size.width / 2, y: size.height / 2)
             .scaledBy(x: z, y: z).translatedBy(x: -size.width / 2 + dx, y: -size.height / 2 + dy)
-        var img = mix(b.transformed(by: tr), s.transformed(by: tr), 0.4)
-        img = img.applyingFilter("CITwirlDistortion", parameters: [
-            "inputCenter": CIVector(x: size.width * (0.5 + 0.2 * CGFloat(sin(t * 0.07))), y: size.height * 0.5),
-            "inputRadius": 820,
-            "inputAngle": 0.15 * sin(t * 0.6) + Double(mid) * 0.5])
-        return img.cropped(to: rect)
+        return mix(b.transformed(by: tr), s.transformed(by: tr), 0.25).cropped(to: rect)
     }
 
-    // MARK: scener
+    // MARK: scener (greb fra videoredigering)
 
-    /// mange linjer, én søjle pr. frekvensbånd: dyb tone = få brede linjer, høj = mange tynde.
-    /// coveret ses gennem linjerne; bagved et mørkt, vredet ekko af billedet.
-    private func spectral(_ img: CIImage, spec: [Float], bass: Float) -> CIImage {
-        let w = 640, h = 360
-        guard let cg = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
-        else { return img }
-        cg.setFillColor(gray: 0, alpha: 1)
-        cg.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        let n = min(32, SpectrumAnalyzer.bands)
-        let colW = CGFloat(w) / CGFloat(n)
-        for b in 0..<n {
-            let e = CGFloat(b < spec.count ? spec[b] : 0)
-            let spacing = max(3, 30 * pow(0.92, CGFloat(b)))
-            let thick = max(0.6, spacing * (0.1 + 0.6 * e))
-            let phase = CGFloat((t * Double(5 + b)).truncatingRemainder(dividingBy: Double(spacing)))
-            cg.setFillColor(gray: 0.3 + 0.7 * e, alpha: 1)
-            let x0 = CGFloat(b) * colW + colW * 0.14
-            var y = -spacing + phase
-            while y < CGFloat(h) {
-                cg.fill(CGRect(x: x0, y: y, width: colW * 0.72, height: thick))
-                y += spacing
-            }
-        }
-        guard let m = cg.makeImage() else { return img }
-        let mask = CIImage(cgImage: m).transformed(by: CGAffineTransform(scaleX: size.width / CGFloat(w), y: size.height / CGFloat(h)))
-        let back = img.applyingFilter("CITwirlDistortion", parameters: [
-            "inputCenter": CIVector(x: size.width / 2, y: size.height / 2), "inputRadius": 700,
-            "inputAngle": Double(bass) * 1.6])
-            .applyingFilter("CIExposureAdjust", parameters: ["inputEV": -1.6]).cropped(to: rect)
-        return img.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputBackgroundImageKey: back, kCIInputMaskImageKey: mask]).cropped(to: rect)
+    /// dobbelteksponering: to billeder af kunstneren lagt i hinanden (screen), det andet driver modsat
+    private func exposure(_ img: CIImage, _ other: CIImage) -> CIImage {
+        let z: CGFloat = 1.08
+        let tr = CGAffineTransform(translationX: size.width / 2, y: size.height / 2).scaledBy(x: z, y: z)
+            .translatedBy(x: -size.width / 2 - CGFloat(sin(t * 0.1)) * 50, y: -size.height / 2)
+        let o = other.transformed(by: tr)
+            .applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.0, "inputBrightness": -0.08])
+        let a = img.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.15])
+        return mix(a, o.applyingFilter("CIScreenBlendMode", parameters: [kCIInputBackgroundImageKey: a]), 0.6).cropped(to: rect)
     }
 
-    /// blokke af udsnit der bytter plads på slagene
-    private func blocks(_ img: CIImage, seed: Int, since: Double) -> CIImage {
-        let gc = 8, gr = 4
-        let tw = size.width / CGFloat(gc), th = size.height / CGFloat(gr)
-        var perm = Array(0..<(gc * gr))
-        for b in 0...(seed % 4) {
-            var r = SeededRandom(seed: UInt64(seed - b + 99))
-            for _ in 0..<(3 + r.next(3)) {
-                let i = r.next(perm.count), j = r.next(perm.count)
-                perm.swapAt(i, j)
-            }
+    /// sort-hvid med høj kontrast; slaget giver et kort lysglimt (strobe)
+    private func mono(_ img: CIImage, hit: Double) -> CIImage {
+        img.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.0, "inputContrast": 1.55])
+            .applyingFilter("CIExposureAdjust", parameters: ["inputEV": -0.25 + 0.9 * hit * hit])
+            .cropped(to: rect)
+    }
+
+    /// duotone i umbra og creme; fokus-træk: skarpt på slaget, blødt imellem
+    private func duotone(_ img: CIImage, hit: Double, dark: Bool) -> CIImage {
+        let blur = 9 * (1 - hit)
+        let b = blur > 0.5 ? img.clampedToExtent().applyingGaussianBlur(sigma: blur).cropped(to: rect) : img
+        // monotone: dyb sort-blå til kold grå-hvid
+        let lo = dark ? CIColor(red: 0.01, green: 0.015, blue: 0.02) : CIColor(red: 0.05, green: 0.06, blue: 0.08)
+        return b.applyingFilter("CIFalseColor", parameters: [
+            "inputColor0": lo, "inputColor1": CIColor(red: 0.84, green: 0.87, blue: 0.9)]).cropped(to: rect)
+    }
+
+    /// diptykon: to billeder side om side i et filmisk 2.35:1-udsnit, siderne bytter på taktskift
+    private func diptych(_ img: CIImage, _ other: CIImage, swap: Bool) -> CIImage {
+        let gap: CGFloat = 6
+        let barH = (size.height - size.width / 2.35) / 2
+        let half = (size.width - gap) / 2
+        func side(_ im: CIImage, _ x: CGFloat) -> CIImage {
+            // midten af billedet ind i halvdelen
+            im.cropped(to: CGRect(x: size.width / 4, y: barH, width: half, height: size.height - 2 * barH))
+                .transformed(by: CGAffineTransform(translationX: x - size.width / 4, y: 0))
         }
-        let snap = CGFloat(min(1, since / 0.08))
+        let l = swap ? other : img, r = swap ? img : other
+        let black = CIImage(color: CIColor(red: 0.02, green: 0.02, blue: 0.02)).cropped(to: rect)
+        return side(r, half + gap).composited(over: side(l, 0).composited(over: black))
+            .applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.2]).cropped(to: rect)
+    }
+
+    /// ude af kontekst: et lille, tilfældigt udsnit forstørret op over hele skærmen; nyt udsnit på hvert slag
+    private func detail(_ b: CIImage, seed: Int) -> CIImage {
+        var r = SeededRandom(seed: UInt64(seed * 17 + 3))
+        let z = CGFloat(2.6 + Double(r.next(30)) / 10)          // 2,6–5,5 gange
+        let cx = CGFloat(r.next(Int(size.width))), cy = CGFloat(r.next(Int(size.height)))
+        let tr = CGAffineTransform(translationX: size.width / 2, y: size.height / 2).scaledBy(x: z, y: z)
+            .translatedBy(x: -cx, y: -cy)
+        return b.transformed(by: tr)
+            .applyingFilter("CIColorControls", parameters: ["inputContrast": 1.25]).cropped(to: rect)
+    }
+
+    /// hårde sorte (af og til hvide) bjælker skåret gennem billedet
+    private func graphicBreak(_ img: CIImage, seed: Int) -> CIImage {
+        var r = SeededRandom(seed: UInt64(seed * 7 + 11))
         var out = img
-        for (k, src) in perm.enumerated() where src != k {
-            let d = CGRect(x: CGFloat(k % gc) * tw, y: CGFloat(k / gc) * th, width: tw, height: th)
-            let s = CGRect(x: CGFloat(src % gc) * tw, y: CGFloat(src / gc) * th, width: tw, height: th)
-            let tile = img.cropped(to: s).transformed(by: CGAffineTransform(translationX: d.minX - s.minX, y: d.minY - s.minY))
-            out = mix(out, tile.composited(over: out), snap)
-            // fin lys kant
-            let edge = CIImage(color: CIColor(red: 0.9, green: 0.87, blue: 0.82, alpha: 0.5))
-            out = edge.cropped(to: CGRect(x: d.minX, y: d.minY, width: d.width, height: 1)).composited(over: out)
-            out = edge.cropped(to: CGRect(x: d.minX, y: d.minY, width: 1, height: d.height)).composited(over: out)
+        let vertical = r.next(3) == 0
+        for _ in 0..<(1 + r.next(3)) {
+            let white = r.next(5) == 0
+            let c = white ? CIColor(red: 0.92, green: 0.93, blue: 0.95) : CIColor(red: 0, green: 0, blue: 0)
+            let thick = CGFloat([2, 4, 14, 40, 90][r.next(5)])
+            let band = vertical
+                ? CGRect(x: CGFloat(r.next(Int(size.width))), y: 0, width: thick, height: size.height)
+                : CGRect(x: 0, y: CGFloat(r.next(Int(size.height))), width: size.width, height: thick)
+            out = CIImage(color: c).cropped(to: band).composited(over: out)
         }
         return out.cropped(to: rect)
+    }
+
+    /// let rgb-forskydning på slaget (som et videosignal der glipper)
+    private func rgbSplit(_ img: CIImage, hit: Double) -> CIImage {
+        let d = CGFloat(10 * hit)
+        guard d > 0.5 else { return img }
+        let r = img.transformed(by: CGAffineTransform(translationX: d, y: 0))
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
+        let gb = img.applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
+        return r.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: gb]).cropped(to: rect)
     }
 
     /// linjer der brækker op: vandrette skiver forskydes og falder på plads
@@ -512,7 +559,7 @@ final class VisualsEngine: ObservableObject {
         while y < size.height {
             let h = heights[r.next(heights.count)]
             if r.next(100) < 45 {
-                let sh = (CGFloat(r.next(200)) / 100 - 1) * size.width * 0.22 * decay
+                let sh = (CGFloat(r.next(200)) / 100 - 1) * size.width * 0.1 * decay
                 let strip = img.cropped(to: CGRect(x: 0, y: y, width: size.width, height: h))
                 // skiven går ud over kanten og kommer ind i den anden side
                 out = strip.transformed(by: CGAffineTransform(translationX: sh, y: 0)).composited(over: out)
@@ -524,30 +571,6 @@ final class VisualsEngine: ObservableObject {
                 }
             }
             y += h
-        }
-        return out.cropped(to: rect)
-    }
-
-    /// billedet vredet i stumper: udsnit roteres og forskydes oven på et mørkt, vredet billede
-    private func shards(_ img: CIImage, seed: Int, bass: Float, since: Double) -> CIImage {
-        var r = SeededRandom(seed: UInt64(seed * 13 + 5))
-        let twist = Double(bass) * 1.4 + 0.2 * sin(t * 0.4)
-        let back = img.applyingFilter("CITwirlDistortion", parameters: [
-            "inputCenter": CIVector(x: size.width * CGFloat(0.3 + Double(r.next(40)) / 100), y: size.height * 0.5),
-            "inputRadius": 600, "inputAngle": twist])
-            .applyingFilter("CIExposureAdjust", parameters: ["inputEV": -0.9]).cropped(to: rect)
-        var out = back
-        let count = 6 + r.next(10)
-        let hit = CGFloat(exp(-since * 3))
-        for _ in 0..<count {
-            let w = CGFloat(80 + r.next(380)), h = CGFloat(40 + r.next(260))
-            let x = CGFloat(r.next(Int(size.width - w))), y = CGFloat(r.next(Int(size.height - h)))
-            let ang = (CGFloat(r.next(200)) / 100 - 1) * (0.06 + 0.3 * CGFloat(bass)) * (0.4 + hit)
-            let off = CGPoint(x: (CGFloat(r.next(200)) / 100 - 1) * 60 * hit, y: (CGFloat(r.next(200)) / 100 - 1) * 30 * hit)
-            let piece = img.cropped(to: CGRect(x: x, y: y, width: w, height: h))
-            let c = CGPoint(x: x + w / 2, y: y + h / 2)
-            let tr = CGAffineTransform(translationX: c.x + off.x, y: c.y + off.y).rotated(by: ang).translatedBy(x: -c.x, y: -c.y)
-            out = piece.transformed(by: tr).composited(over: out)
         }
         return out.cropped(to: rect)
     }

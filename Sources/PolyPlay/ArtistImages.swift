@@ -12,8 +12,117 @@ struct ArtistImage {
     var isLive: Bool
 }
 
+/// alt visuals får om nummeret: billeder + et par linjer af historien bag nummeret
+struct TrackWorld {
+    var images: [ArtistImage] = []
+    var story: [String] = []
+}
+
 actor ArtistImages {
     static let shared = ArtistImages()
+    private var worlds: [String: TrackWorld] = [:]
+
+    /// billeder og historie om netop dette nummer (Wikipedia), plus koncertfotos, tema og udgivelser
+    func world(artist: String, title: String, album: String, year: Int) async -> TrackWorld {
+        let key = [artist, title, album].map(CoverFetcher.normalize).joined(separator: "|")
+        if let w = worlds[key] { return w }
+        async let story = Self.wikiStory(artist: artist, title: title, album: album)
+        async let rest = images(for: artist, title: title, year: year)
+        let (st, r) = await (story, rest)
+        // nummerets egne billeder først, så resten flettet ind
+        var imgs: [ArtistImage] = []
+        for i in 0..<max(st.images.count, r.count) {
+            if i < st.images.count { imgs.append(st.images[i]) }
+            if i < r.count { imgs.append(r[i]) }
+        }
+        let w = TrackWorld(images: imgs, story: st.story)
+        worlds[key] = w
+        return w
+    }
+
+    // MARK: historien bag nummeret (Wikipedia)
+
+    private struct WikiSearch: Decodable {
+        struct Q: Decodable { let search: [Hit]? }
+        struct Hit: Decodable { let title: String }
+        let query: Q?
+    }
+    private struct WikiPages: Decodable {
+        struct Q: Decodable { let pages: [String: Page]? }
+        struct Page: Decodable {
+            let title: String?
+            let extract: String?
+            let imageinfo: [Info]?
+        }
+        struct Info: Decodable { let thumburl: String?; let width: Int?; let height: Int?; let mime: String? }
+        let query: Q?
+    }
+
+    private static func wiki(_ items: [URLQueryItem]) async -> Data? {
+        var c = URLComponents(string: "https://en.wikipedia.org/w/api.php")!
+        c.queryItems = [URLQueryItem(name: "format", value: "json"), URLQueryItem(name: "action", value: "query")] + items
+        guard let u = c.url else { return nil }
+        var r = URLRequest(url: u)
+        r.setValue("PolyPlay/1.0 (macOS music player; visuals)", forHTTPHeaderField: "User-Agent")
+        guard let (d, resp) = try? await URLSession.shared.data(for: r),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return d
+    }
+
+    /// find siden om nummeret (ellers albummet), hent dens billeder og indledningen
+    private static func wikiStory(artist: String, title: String, album: String) async -> TrackWorld {
+        let a = CoverFetcher.normalize(artist)
+        var page: String?
+        for (what, query) in [(title, "\(title) \(artist) song"), (album, "\(album) \(artist) album")] {
+            let w = CoverFetcher.normalize(what)
+            guard !w.isEmpty, !["loose tracks", "unknown album"].contains(w) else { continue }
+            guard let d = await wiki([URLQueryItem(name: "list", value: "search"),
+                                      URLQueryItem(name: "srsearch", value: query),
+                                      URLQueryItem(name: "srlimit", value: "5")]),
+                  let hits = try? JSONDecoder().decode(WikiSearch.self, from: d).query?.search else { continue }
+            // siden skal hedde det samme som nummeret/albummet (fx "Time (Pink Floyd song)")
+            if let hit = hits.first(where: {
+                let t = CoverFetcher.normalize($0.title)
+                return t == w || t.hasPrefix(w + " ") && (t.contains(a) || t.contains("song") || t.contains("album"))
+            }) {
+                page = hit.title
+                break
+            }
+        }
+        guard let page else { return TrackWorld() }
+        var world = TrackWorld()
+
+        // indledningen: et par korte sætninger
+        if let d = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "prop", value: "extracts"),
+                               URLQueryItem(name: "exintro", value: "1"), URLQueryItem(name: "explaintext", value: "1")]),
+           let text = try? JSONDecoder().decode(WikiPages.self, from: d).query?.pages?.values.first?.extract {
+            let sentences = text.replacingOccurrences(of: "\n", with: " ")
+                .components(separatedBy: ". ")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { $0.count > 30 && $0.count < 170 }
+            world.story = sentences.prefix(4).map { ($0.hasSuffix(".") ? $0 : $0 + ".").lowercased() }
+        }
+
+        // billederne på siden (fotos, ikke ikoner og logoer)
+        if let d = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "generator", value: "images"),
+                               URLQueryItem(name: "gimlimit", value: "40"), URLQueryItem(name: "prop", value: "imageinfo"),
+                               URLQueryItem(name: "iiprop", value: "url|size|mime"), URLQueryItem(name: "iiurlwidth", value: "1280")]),
+           let pages = try? JSONDecoder().decode(WikiPages.self, from: d).query?.pages?.values {
+            for p in pages {
+                guard let i = p.imageinfo?.first, let t = i.thumburl, let u = URL(string: t),
+                      ["image/jpeg", "image/png"].contains(i.mime ?? ""),
+                      (i.width ?? 0) >= 500, (i.height ?? 0) >= 300 else { continue }
+                var r = URLRequest(url: u)
+                r.setValue("PolyPlay/1.0 (macOS music player; visuals)", forHTTPHeaderField: "User-Agent")
+                guard let (data, resp) = try? await URLSession.shared.data(for: r),
+                      (resp as? HTTPURLResponse)?.statusCode == 200,
+                      let img = NSImage(data: data) else { continue }
+                world.images.append(ArtistImage(image: img, year: 0, label: page.lowercased(), isLive: false))
+                if world.images.count >= 8 { break }
+            }
+        }
+        return world
+    }
 
     private var cache: [String: [ArtistImage]] = [:]
     private var inFlight: [String: Task<[ArtistImage], Never>] = [:]
@@ -28,13 +137,11 @@ actor ArtistImages {
         let task = Task<[ArtistImage], Never> {
             async let live = Self.liveImages(artist: artist, near: year)
             async let albums = Self.albumImages(artist: artist, near: year)
-            async let theme = Self.themeImages(title: title)
-            // fletter de tre kilder: koncert, tema, udgivelse, koncert, tema …
-            let l = await live, t = await theme, al = await albums
+            // kun billeder af og fra kunstneren: koncertfotos og udgivelser fra perioden, flettet
+            let l = await live, al = await albums
             var out: [ArtistImage] = []
-            for i in 0..<max(l.count, t.count, al.count) {
+            for i in 0..<max(l.count, al.count) {
                 if i < l.count { out.append(l[i]) }
-                if i < t.count { out.append(t[i]) }
                 if i < al.count { out.append(al[i]) }
             }
             return out

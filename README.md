@@ -47,7 +47,7 @@ Appen er ikke signeret med et Apple-udviklercertifikat, så macOS siger måske, 
 | **volume** | træk op/ned (eller til siden). Dobbeltklik på balance = midten |
 | **shuffle** / **repeat** | tilfældig rækkefølge / start forfra |
 | **display › classic / mpc** (⌘1 / ⌘2) | to udseender af displayet: **classic** (grønt med 7-segment tæller, spektrum og eq) eller **mpc** (karakter-lcd med L/R-meter, ingen eq). Valget huskes |
-| **contrast** | lille drejeknap ved open (kun mpc): skru ned, og baggrunden løftes og skriften svækkes – som på en akai s1000. Dobbeltklik = midten. Gemt finesse: **⌘-klik** skifter lcd-farve (grøn, rød, blå, hvid på sort, sort på hvid, orange), **højreklik** viser farverne |
+| **contrast** | lille drejeknap ved open (kun mpc): skru ned, og baggrunden løftes og skriften svækkes – som på en akai s1000. Dobbeltklik = midten. Lange stream-titler ruller tegn for tegn i mpc-displayet. Gemt finesse: **⌘-klik** skifter lcd-farve (grøn, rød, blå, hvid på sort, sort på hvid, orange), **højreklik** viser farverne |
 | **eq** / **vu** | classic-displayet, nederst til højre: skift mellem spektrum og 10-bånds EQ. Træk i håndtagene (±12 dB), dobbeltklik nulstiller et bånd, **flat** nulstiller alle. EQ virker på musikfiler og mkv-film – også når mpc-displayet er valgt |
 | favourite streams | klik for at spille. Indsæt et link (`https://…`, også `.pls`/`.m3u`) og tryk **+ add**. Skriv evt. et navn foran linket: `dr p6 https://…`. Højreklik for at omdøbe eller slette |
 

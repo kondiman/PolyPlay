@@ -221,6 +221,14 @@ struct MPCDisplayView: View {
             GhostGrid(color: colors.ghost).equatable()
             // faste tekster: tegnes kun om når de ændrer sig
             LCDTextLayer(lines: staticLines, colors: colors).equatable()
+            // lange stream-titler ruller tegn for tegn hen over de store felter
+            if let roll = rollingTitle {
+                TimelineView(.periodic(from: Date(), by: Self.rollStep)) { tl in
+                    LCDTextLayer(lines: [LCDLine(col: Self.infoCol, row: 0,
+                                                 text: Self.window(roll, at: tl.date), big: true)],
+                                 colors: colors).equatable()
+                }
+            }
             // hurtige værdier: tæller, tid, vu og track-bar – kun når et tegn/en blok/en prik skifter
             LCDLiveLayer(counter: LCDFont.fit(formatTime(meter.position), 7),
                          time: LCDFont.fit(timeText, 14),
@@ -238,9 +246,28 @@ struct MPCDisplayView: View {
 
     // MARK: indhold
 
+    /// plads til 12 store tegn i titlen
+    static let titleChars = 12
+    static let rollStep: TimeInterval = 0.32
+
+    /// streams: titler der er for lange ruller; filer afkortes med punktum
+    private var rollingTitle: String? {
+        guard player.currentStream != nil else { return nil }
+        let t = LCDFont.clean(titleText.uppercased())
+        return t.count > Self.titleChars ? t : nil
+    }
+
+    /// 12 tegn af den rullende titel; teksten går rundt med lidt luft imellem
+    static func window(_ text: String, at date: Date) -> String {
+        let chars = Array(text + "    ")
+        let start = Int(date.timeIntervalSinceReferenceDate / rollStep) % chars.count
+        return String((0..<titleChars).map { chars[(start + $0) % chars.count] })
+    }
+
     private var staticLines: [LCDLine] {
         [
-            LCDLine(col: Self.infoCol, row: 0, text: LCDFont.fit(titleText.uppercased(), 12), big: true),
+            LCDLine(col: Self.infoCol, row: 0,
+                    text: rollingTitle == nil ? LCDFont.fit(titleText.uppercased(), Self.titleChars) : "", big: true),
             LCDLine(col: Self.leftCol, row: 4, text: LCDFont.fit(trackText, 14)),
             LCDLine(col: Self.infoCol, row: 3, text: LCDFont.fit(artistText, 28)),
             LCDLine(col: Self.infoCol, row: 4, text: LCDFont.fit(albumText, 28)),

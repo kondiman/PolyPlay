@@ -608,11 +608,82 @@ final class Player: NSObject, ObservableObject {
         } else if ready {
             attachAVTap()
             if isLive {
-                formatInfo = "stream · live"
+                formatInfo = "stream"
+                probeStreamFormat()
             } else if d.isFinite, d > 0 {
                 duration = d
             }
         }
+    }
+
+    /// streams: find codec, bitrate og samplerate (fx "AAC · 320 kbps" / "44.1 khz · stereo").
+    /// Bitraten kommer først efter lidt tid, så vi kigger igen et par gange.
+    private func probeStreamFormat(attempt: Int = 0) {
+        guard isLive, let item = avItem else { return }
+        let gen = generation
+        let fromItem = item.tracks.compactMap { $0.assetTrack }.first { $0.mediaType == .audio }
+        let track = fromItem ?? item.asset.tracks(withMediaType: .audio).first
+
+        var codec = ""
+        var rate: Double = 0
+        var channels = 0
+        if let track, let any = track.formatDescriptions.first {
+            let fd = any as! CMFormatDescription
+            codec = Self.codecName(CMFormatDescriptionGetMediaSubType(fd))
+            if let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fd)?.pointee {
+                rate = asbd.mSampleRate
+                channels = Int(asbd.mChannelsPerFrame)
+            }
+        }
+        // bitrate: den annoncerede (hls) > sporets egen > målt, rundet til nærmeste gængse værdi
+        var kbps = 0
+        if let ev = item.accessLog()?.events.last {
+            if ev.indicatedBitrate > 0 { kbps = Int((ev.indicatedBitrate / 1000).rounded()) }
+            else if ev.observedBitrate > 0, attempt >= 2 { kbps = Self.snapBitrate(ev.observedBitrate / 1000) }
+        }
+        if kbps == 0, let track, track.estimatedDataRate > 0 {
+            kbps = Int((Double(track.estimatedDataRate) / 1000).rounded())
+        }
+
+        var first = [codec.isEmpty ? "stream" : codec]
+        if kbps > 0 { first.append("\(kbps) kbps") }
+        var second: [String] = []
+        if rate > 0 {
+            let k = rate / 1000
+            second.append(k == k.rounded() ? "\(Int(k)) khz" : String(format: "%.1f khz", k))
+        }
+        if channels > 0 { second.append(channels == 1 ? "mono" : "stereo") }
+        if !codec.isEmpty || kbps > 0 {
+            formatInfo = first.joined(separator: " · ")
+            formatInfo2 = second.joined(separator: " · ")
+        }
+        // prøv igen et par gange, til bitraten er fundet
+        if kbps == 0 || codec.isEmpty, attempt < 6 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, gen == self.generation else { return }
+                self.probeStreamFormat(attempt: attempt + 1)
+            }
+        }
+    }
+
+    private static func codecName(_ t: FourCharCode) -> String {
+        switch t {
+        case kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_LD, kAudioFormatMPEG4AAC_ELD: return "AAC"
+        case kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2: return "AAC+"
+        case kAudioFormatMPEGLayer3: return "MP3"
+        case kAudioFormatMPEGLayer2: return "MP2"
+        case kAudioFormatFLAC: return "FLAC"
+        case kAudioFormatOpus: return "OPUS"
+        case kAudioFormatAppleLossless: return "ALAC"
+        case kAudioFormatLinearPCM: return "PCM"
+        default: return ""
+        }
+    }
+
+    /// målt netværks-bitrate svinger: ram den nærmeste gængse stream-bitrate
+    private static func snapBitrate(_ k: Double) -> Int {
+        let common: [Double] = [32, 48, 64, 96, 128, 160, 192, 256, 320]
+        return Int(common.min { abs($0 - k) < abs($1 - k) } ?? k.rounded())
     }
 
     /// VU til AVPlayer: find lydsporet og sæt tap på (virker ikke på hls/m3u8-streams)

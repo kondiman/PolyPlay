@@ -361,18 +361,7 @@ final class VisualsEngine: ObservableObject {
         case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
         }
 
-        // zoom-ind på stortrommen: et hurtigt skub ind, der slipper igen; hver 8. slag et hårdt snit tæt på
-        if sinceHit < 0.35 {
-            let k = CGFloat(exp(-sinceHit * 9))
-            let hard = beat % 16 == 15
-            let z = 1 + k * (hard ? 0.45 : 0.035)
-            var rr = SeededRandom(seed: UInt64(beat * 5 + 1))
-            let cx = size.width * CGFloat(0.3 + Double(rr.next(40)) / 100)
-            let cy = size.height * CGFloat(0.3 + Double(rr.next(40)) / 100)
-            let ang = hard ? (CGFloat(rr.next(200)) / 100 - 1) * 0.1 * k : 0
-            let tr = CGAffineTransform(translationX: cx, y: cy).rotated(by: ang).scaledBy(x: z, y: z).translatedBy(x: -cx, y: -cy)
-            img = img.clampedToExtent().transformed(by: tr).cropped(to: rect)
-        }
+        // (ingen puls på slaget – bevægelsen holdes flydende og kontinuerlig)
 
         // kendt sceneskift lige om lidt: bland over til næste billede, så dissolven lander på 1'eren
         if let tc = toChange, scene == .dissolve || scene == .exposure, !pool.isEmpty {
@@ -383,25 +372,16 @@ final class VisualsEngine: ObservableObject {
             }
         }
 
-        // grafiske brud: på stortrommen skærer sorte (af og til hvide) bjælker hårdt gennem billedet
-        if sinceHit < 0.1, intensity > 0.45, pos == 3, beat % 8 == 7 {
+        // grafiske brud kun sjældent, i hård musik – ét enkelt klip pr. 4 takter på 1'eren
+        if onBeat, pos == 0, intensity > 0.6, (beat / 4) % 4 == 0 {
             img = graphicBreak(img, seed: beat)
         }
 
-        // skift af billede: lang dissolve (eller hårdt klip i de grafiske scener)
+        // skift af billede: lang, blød crossfade (det bærende greb)
         if let from = dissolveFrom {
-            let k = (t - dissolveStart) / 3.5
-            if k >= 1 || scene == .mono || scene == .glitch { dissolveFrom = nil }
+            let k = (t - dissolveStart) / 4.0
+            if k >= 1 { dissolveFrom = nil }
             else { img = mix(from, img, CGFloat(k * k * (3 - 2 * k))) }
-        }
-
-        // dobbelteksponering på stortrommen
-        if sinceHit < 0.5 {
-            let k = CGFloat(1 - sinceHit / 0.5) * 0.14
-            let a = Double(beat) * 2.4
-            let ghost = img.transformed(by: CGAffineTransform(translationX: CGFloat(cos(a)) * 40, y: CGFloat(sin(a)) * 26))
-            let lit = ghost.applyingFilter("CILightenBlendMode", parameters: [kCIInputBackgroundImageKey: img])
-            img = mix(img, lit, k)
         }
 
         // efterslæb: tidligere billeder hænger ved (længere spor når det er roligt)
@@ -417,15 +397,12 @@ final class VisualsEngine: ObservableObject {
                 "inputScale": 8 + 40 * k, "inputCenter": CIVector(x: 0, y: 0)]).cropped(to: rect)
         }
 
-        // farve-flash med blur ved sceneskift
+        // blødt lysslør ved sceneskift (ingen hårdt flash – en varm, drømmende overgang)
         if flash > 0.01 {
             let k = CGFloat(pow(flash, 2))
-            let bl = img.clampedToExtent().applyingGaussianBlur(sigma: Double(4 + 26 * k)).cropped(to: rect)
-            // koldt, næsten hvidt udbrud – ingen farver
-            let c0 = dark ? CIColor(red: 0.0, green: 0.0, blue: 0.0) : CIColor(red: 0.05, green: 0.06, blue: 0.07)
-            let tint = bl.applyingFilter("CIFalseColor", parameters: [
-                "inputColor0": c0, "inputColor1": CIColor(red: 0.96, green: 0.97, blue: 1.0)])
-            img = mix(img, tint, k * 0.85)
+            let bl = img.clampedToExtent().applyingGaussianBlur(sigma: Double(6 + 22 * k)).cropped(to: rect)
+            let warm = bl.applyingFilter("CIColorControls", parameters: ["inputBrightness": 0.1 * Double(k)])
+            img = mix(img, warm, k * 0.7)
         }
 
         // korn, mere på hihatten
@@ -439,10 +416,9 @@ final class VisualsEngine: ObservableObject {
             .cropped(to: rect)
         if let grain { img = grain.composited(over: img) }
 
-        // bloom: højlys der gløder, mere på bassen
-        img = img.applyingFilter("CIBloom", parameters: ["inputRadius": 14 + 10 * Double(bass),
-                                                         "inputIntensity": 0.55 + 0.5 * Double(bass)]).cropped(to: rect)
-        img = img.applyingFilter("CIVignette", parameters: ["inputIntensity": 0.95, "inputRadius": 1.5]).cropped(to: rect)
+        // jævnt, blødt lysslør (bloom) – konstant, ingen puls på bassen
+        img = img.applyingFilter("CIBloom", parameters: ["inputRadius": 18, "inputIntensity": 0.6]).cropped(to: rect)
+        img = img.applyingFilter("CIVignette", parameters: ["inputIntensity": 0.9, "inputRadius": 1.6]).cropped(to: rect)
 
         guard let cg = ctx.createCGImage(img, from: rect) else { return }
         prev = CIImage(cgImage: cg)
@@ -505,11 +481,12 @@ final class VisualsEngine: ObservableObject {
     }
 
     private func pickScene(_ intensity: Double) -> Scene {
+        // flydende som en musikvideo: mest bløde crossfades og langsomme toninger
         let pool: [Scene]
         switch intensity {
-        case ..<0.33: pool = [.dissolve, .exposure, .duotone, .detail, .detail]
-        case ..<0.66: pool = [.exposure, .duotone, .diptych, .mono, .detail, .detail]
-        default:      pool = [.mono, .diptych, .glitch, .detail, .detail, .duotone]
+        case ..<0.4: pool = [.dissolve, .dissolve, .exposure, .duotone, .dissolve]
+        case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail]
+        default:     pool = [.dissolve, .exposure, .diptych, .detail, .duotone]
         }
         var next = pool.randomElement() ?? .dissolve
         if next == scene { next = pool.randomElement() ?? .dissolve }
@@ -545,15 +522,20 @@ final class VisualsEngine: ObservableObject {
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let ne = src.extent
         src = src.transformed(by: CGAffineTransform(translationX: (size.width - ne.width) / 2, y: (size.height - ne.height) / 2))
-        // sort-hvid, lidt koldt, sorte knust ned: dystopisk og grafisk
-        src = src.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.0, "inputContrast": 1.3,
-                                                                 "inputBrightness": -0.04])
+        // varm, falmet filmtone (boards of canada): dæmpet farve, bløde sorte, let gul-grøn vask
+        src = src.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.34, "inputContrast": 0.96,
+                                                                 "inputBrightness": 0.02])
             .applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 0.96, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: 0.98, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: 1.0, w: 0),
-                "inputBiasVector": CIVector(x: -0.02, y: -0.015, z: 0, w: 0)])
-        let out = (base: src.clampedToExtent(), soft: src.clampedToExtent().applyingGaussianBlur(sigma: 16))
+                "inputRVector": CIVector(x: 0.98, y: 0.02, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0.01, y: 0.96, z: 0.02, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0.03, z: 0.82, w: 0),
+                "inputBiasVector": CIVector(x: 0.05, y: 0.045, z: 0.02, w: 0)])
+            // løft sorte en anelse (falmet, ikke dyb kontrast)
+            .applyingFilter("CIToneCurve", parameters: [
+                "inputPoint0": CIVector(x: 0, y: 0.06), "inputPoint1": CIVector(x: 0.25, y: 0.30),
+                "inputPoint2": CIVector(x: 0.5, y: 0.52), "inputPoint3": CIVector(x: 0.75, y: 0.74),
+                "inputPoint4": CIVector(x: 1, y: 0.95)])
+        let out = (base: src.clampedToExtent(), soft: src.clampedToExtent().applyingGaussianBlur(sigma: 20))
         if let art {
             if preparedCache.count > 24 { preparedCache.removeAll() }
             preparedCache[ObjectIdentifier(art)] = out
@@ -561,13 +543,13 @@ final class VisualsEngine: ObservableObject {
         return out
     }
 
-    /// langsom push-in og drift (som et kamera), ingen bøjning af billedet
+    /// meget langsom, kontinuerlig push-in og drift – flydende, aldrig pulserende
     private func drift(_ b: CIImage, _ s: CIImage) -> CIImage {
-        let dx = CGFloat(sin(t * 0.11)) * 40, dy = CGFloat(cos(t * 0.09)) * 22
-        let z = 1.02 + CGFloat((t - sceneStart).truncatingRemainder(dividingBy: 40)) * 0.0025
+        let dx = CGFloat(sin(t * 0.05)) * 34, dy = CGFloat(cos(t * 0.04)) * 18
+        let z = 1.03 + CGFloat((t - sceneStart).truncatingRemainder(dividingBy: 60)) * 0.0012
         let tr = CGAffineTransform(translationX: size.width / 2, y: size.height / 2)
             .scaledBy(x: z, y: z).translatedBy(x: -size.width / 2 + dx, y: -size.height / 2 + dy)
-        return mix(b.transformed(by: tr), s.transformed(by: tr), 0.25).cropped(to: rect)
+        return mix(b.transformed(by: tr), s.transformed(by: tr), 0.3).cropped(to: rect)
     }
 
     // MARK: scener (greb fra videoredigering)

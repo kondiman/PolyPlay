@@ -70,7 +70,7 @@ open "build/PolyPlay.app"
 
 ## Visuals
 
-Abstrakte, monokrome og lidt dystopiske visuals af kunstneren (sort-hvid, bloom, knuste sorte), koblet til musikken (Core Image på grafikkortet). Ingen tekst – kun billedet.
+Flydende, varme og falmede visuals (boards of canada-agtigt: dæmpet farve, filmkorn, bløde crossfades), bundet til nummerets officielle musikvideo, koblet til musikken (Core Image på grafikkortet). Ingen tekst – kun billedet.
 
 - **starter af sig selv** når musikken spiller og Mac'en ikke er rørt: efter **2 min** i playerens vindue, efter **5 min** i fuld skærm. **Klik på coveret** starter dem i vinduet; **dobbeltklik på coveret** eller **⌘F** går direkte i fuld skærm. Enhver tast, klik eller musebevægelse stopper dem.
 - **bundet til den officielle musikvideo:** for hvert nummer hentes nummerets officielle musikvideo (Apples ~30 s klip, lovligt, ingen konto), og visuals bygges af billeder trukket ud af klippet i rækkefølge, så det føles som videoen – naturligt og dynamisk, men bearbejdet.

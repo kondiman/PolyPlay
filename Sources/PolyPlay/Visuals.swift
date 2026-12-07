@@ -236,6 +236,11 @@ final class VisualsEngine: ObservableObject {
     private var flash: Double = 0
     private var zoomIn = true
     private var panAngle = 0.0
+    private var diptychSwap = false
+    private var dipFrom: CIImage?
+    private var dipTo: CIImage?
+    private var dipBar = -1
+    private var dipStart = 0.0
     private var netTasks: [Task<Void, Never>] = []
     static let motionSpeed = 0.45
     private var scene: Scene = .dissolve
@@ -411,6 +416,8 @@ final class VisualsEngine: ObservableObject {
             flash = Int.random(in: 0..<6) == 0 ? 0.6 : 0
             zoomIn = Bool.random()
             panAngle = Double.random(in: 0..<(2 * .pi))
+            diptychSwap = Bool.random()
+            dipBar = -1; dipFrom = nil; dipTo = nil
             if !pool.isEmpty {
                 // hårdt klip = intet dissolve (billedet springer på slaget); ellers blød crossfade
                 dissolveFrom = (hardCutNow || preBlended) ? nil : prev
@@ -430,7 +437,10 @@ final class VisualsEngine: ObservableObject {
         case .exposure: img = exposure(img, otherImg)
         case .mono: img = mono(img, hit: hit)
         case .duotone: img = duotone(img, hit: hit, dark: dark)
-        case .diptych: img = diptych(img, otherImg, swap: (beat / 4) % 2 == 1)
+        case .diptych:
+            // fast placering hele scenen; den ene halvdel får et nyt billede fra videoen
+            // hver 4. takt (blødt tonet), ellers står det andet billede stille
+            img = diptych(img, diptychRight(otherImg, beat: beat), swap: diptychSwap)
         case .merge: img = merge(img, otherImg)              // to billeder glider langsomt ind over hinanden
         case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
         case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
@@ -750,6 +760,25 @@ final class VisualsEngine: ObservableObject {
         let k = CGFloat(0.55 * (0.5 - 0.5 * cos(ph)))
         let o = other.transformed(by: CGAffineTransform(translationX: -CGFloat(cos(panAngle)) * 30 * CGFloat(min(1, (t - sceneStart) / 30)), y: 0))
         return mix(img, o.cropped(to: rect), k).cropped(to: rect)
+    }
+
+    /// den skiftende halvdel: nye stills fra den officielle video på takten, ellers det andet billede
+    private func diptychRight(_ other: CIImage, beat: Int) -> CIImage {
+        let vids = pool.filter { $0.label == "video" }
+        guard !vids.isEmpty else { return other }
+        let bar = (beat - sceneBeat) / 16                       // hver 4. takt
+        if bar != dipBar {
+            dipBar = bar
+            dipFrom = dipTo
+            let n = vids.count
+            let pick = vids[(((bar + abs(sceneBeat)) % n) + n) % n].image
+            dipTo = prepared(pick)?.base
+            dipStart = t
+        }
+        guard let to = dipTo else { return other }
+        guard let from = dipFrom else { return to }
+        let k = min(1, (t - dipStart) / 1.5)
+        return k >= 1 ? to : mix(from, to, CGFloat(k))
     }
 
     private func diptych(_ img: CIImage, _ other: CIImage, swap: Bool) -> CIImage {

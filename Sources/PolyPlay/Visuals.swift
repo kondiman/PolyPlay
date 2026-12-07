@@ -171,7 +171,7 @@ final class VisualsEngine: ObservableObject {
     private var storyIdx = -1
 
     /// klassiske greb fra videoredigering
-    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail }
+    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion }
 
     let size = CGSize(width: 1280, height: 720)
     private var rect: CGRect { CGRect(origin: .zero, size: size) }
@@ -193,7 +193,13 @@ final class VisualsEngine: ObservableObject {
     private var dissolveFrom: CIImage?
     private var dissolveStart: Double = 0
     private var lastTT: Double = 0           // afspilningstid ved forrige billede (til accent-klip)
+    private var kickCount = 0                 // stortromme-anslag siden sidste klip
     private var preparedCache: [ObjectIdentifier: (base: CIImage, soft: CIImage)] = [:]
+
+    // korte levende stumper fra den officielle video
+    private var motion: [MotionLoop] = []
+    private var motionLoop = -1
+    private var motionTime: Double = 0
 
     // analyse af musikken
     private var t: Double = 0
@@ -238,7 +244,16 @@ final class VisualsEngine: ObservableObject {
         let chosen = (poolIdx >= 0 && poolIdx < pool.count) ? pool[poolIdx].image : player.artwork
         let nextIdx = pool.isEmpty ? -1 : (poolIdx + 1 >= pool.count ? -1 : poolIdx + 1)
         let other = nextIdx >= 0 ? pool[nextIdx].image : player.artwork
-        prepareSource(chosen)
+
+        // motion-scene: spil en kort levende stump fra den officielle video (bevægelse)
+        if scene == .motion, motionLoop >= 0, motionLoop < motion.count {
+            let loop = motion[motionLoop]
+            motionTime += 1.0 / 30.0
+            let fi = Int(motionTime * loop.fps) % max(1, loop.frames.count)
+            prepareSource(loop.frames[fi], cache: false)
+        } else {
+            prepareSource(chosen)
+        }
         guard let base, let soft else { return }
         let otherImg = prepared(other)?.base ?? base
 
@@ -304,31 +319,48 @@ final class VisualsEngine: ObservableObject {
         let hardCut = intensity > 0.55                                          // rock: hårdt klip, ingen dissolve
 
         var doCut = false
+        let sinceScene = t - sceneStart                 // altid motorens eget ur (sekunder)
+        // energisk sektion (fast, kraftig stortromme)? Kun DA klippes der på anslagene.
+        let driving = intensity > 0.5
         if let map = beatMap, player.current?.url == beatURL {
             let tt = player.meter.position
-            // krydsede vi en accent siden sidste billede, og er der gået nok takter?
-            let crossedAccent = map.accents.contains { $0 > lastTT && $0 <= tt }
-            if crossedAccent, tt - sceneStart >= cutBars * barSec {
-                doCut = true
-            } else if tt - sceneStart > cutBars * barSec + 2 * barSec {
-                doCut = true                                  // ingen accent dukkede op -> skift alligevel
+            if driving {
+                // tæl stortromme-anslag siden sidste billede og klip på hvert N'te
+                var crossed = 0
+                for k in map.kicks where k > lastTT && k <= tt { crossed += 1 }
+                kickCount += crossed
+                let everyN = intensity > 0.72 ? 4 : 8          // rock tættere, ellers hvert 8.
+                if kickCount >= everyN {
+                    doCut = true; kickCount = 0
+                } else if sinceScene > 14 {                     // ingen anslag længe -> skift alligevel
+                    doCut = true; kickCount = 0
+                }
+            } else {
+                // rolig sektion: intet kick-klip, blødt tidsstyret skift
+                kickCount = 0
+                if sinceScene > 16 { doCut = true }
             }
             lastTT = tt
         } else {
             // streams / numre uden læst rytme: blødt, tidsstyret skift
-            if t - sceneStart > (rate < 0.4 ? 18 : 12) { doCut = true }
+            if sinceScene > (rate < 0.4 ? 18 : 12) { doCut = true }
         }
 
-        // dissolve-scener blander over til næste billede op til klippet (kun ved bløde klip)
-        let preBlended = toChange != nil && !hardCut && (scene == .dissolve || scene == .exposure)
+        // hårdt klip kun i energiske sektioner; ellers altid blød crossfade
+        let hardCutNow = hardCut && driving
+        let preBlended = toChange != nil && !hardCutNow && (scene == .dissolve || scene == .exposure)
         if doCut {
             scene = pickScene(intensity)
+            if scene == .motion, !motion.isEmpty {
+                motionLoop = (motionLoop + 1) % motion.count    // næste levende stump
+                motionTime = 0
+            }
             sceneStart = t
             sceneBeat = beat
-            flash = hardCut ? 0.3 : 0.6
+            flash = hardCutNow ? 0.3 : 0.6
             if !pool.isEmpty {
                 // hårdt klip = intet dissolve (billedet springer på slaget); ellers blød crossfade
-                dissolveFrom = (hardCut || preBlended) ? nil : prev
+                dissolveFrom = (hardCutNow || preBlended) ? nil : prev
                 dissolveStart = t
                 // videobilleder vises i rækkefølge, så ikoniske klip (robotterne, bilen) læses som videoen
                 poolIdx = poolIdx + 1 >= pool.count ? -1 : poolIdx + 1
@@ -348,6 +380,7 @@ final class VisualsEngine: ObservableObject {
         case .diptych: img = diptych(img, otherImg, swap: (beat / 4) % 2 == 1)
         case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
         case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
+        case .motion: break                                    // den levende stump kører allerede i base
         }
 
         // (ingen puls på slaget – bevægelsen holdes flydende og kontinuerlig)
@@ -442,12 +475,15 @@ final class VisualsEngine: ObservableObject {
         story = []
         storyIdx = -1
         storyLine = ""
+        motion = []
+        motionLoop = -1
         guard !artist.isEmpty else { return }
         Task { [weak self] in
             let w = await ArtistImages.shared.world(artist: artist, title: title, album: album, year: year)
             guard let self, self.poolKey == key else { return }
             self.pool = w.images
             self.story = w.story
+            self.motion = w.motion
         }
     }
 
@@ -470,13 +506,15 @@ final class VisualsEngine: ObservableObject {
     }
 
     private func pickScene(_ intensity: Double) -> Scene {
-        // flydende som en musikvideo: mest bløde crossfades og langsomme toninger
-        let pool: [Scene]
+        // flydende som en musikvideo: mest bløde crossfades og langsomme toninger.
+        // en levende stump fra den officielle video (.motion) vægtes ind, når der er nogen.
+        var pool: [Scene]
         switch intensity {
         case ..<0.4: pool = [.dissolve, .dissolve, .exposure, .duotone, .dissolve]
         case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail]
         default:     pool = [.dissolve, .exposure, .diptych, .detail, .duotone]
         }
+        if !motion.isEmpty { pool += [.motion, .motion] }      // snert af bevægelse, med jævne mellemrum
         var next = pool.randomElement() ?? .dissolve
         if next == scene { next = pool.randomElement() ?? .dissolve }
         return next
@@ -484,17 +522,17 @@ final class VisualsEngine: ObservableObject {
 
     // MARK: kildebilledet (coveret), dæmpet og varmt
 
-    private func prepareSource(_ art: NSImage?) {
-        if base != nil, art === srcNS { return }
-        srcNS = art
-        guard let p = prepared(art) else { return }
+    private func prepareSource(_ art: NSImage?, cache: Bool = true) {
+        if cache, base != nil, art === srcNS { return }
+        srcNS = cache ? art : nil
+        guard let p = prepared(art, cache: cache) else { return }
         base = p.base
         soft = p.soft
     }
 
     /// billedet tilpasset skærmen, dæmpet og varmt (gemmes, så skift er gratis)
-    private func prepared(_ art: NSImage?) -> (base: CIImage, soft: CIImage)? {
-        if let art, let hit = preparedCache[ObjectIdentifier(art)] { return hit }
+    private func prepared(_ art: NSImage?, cache: Bool = true) -> (base: CIImage, soft: CIImage)? {
+        if cache, let art, let hit = preparedCache[ObjectIdentifier(art)] { return hit }
         var src: CIImage
         if let art, let cg = art.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             src = CIImage(cgImage: cg)
@@ -525,7 +563,7 @@ final class VisualsEngine: ObservableObject {
                 "inputPoint2": CIVector(x: 0.5, y: 0.52), "inputPoint3": CIVector(x: 0.75, y: 0.74),
                 "inputPoint4": CIVector(x: 1, y: 0.95)])
         let out = (base: src.clampedToExtent(), soft: src.clampedToExtent().applyingGaussianBlur(sigma: 20))
-        if let art {
+        if cache, let art {
             if preparedCache.count > 24 { preparedCache.removeAll() }
             preparedCache[ObjectIdentifier(art)] = out
         }

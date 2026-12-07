@@ -13,10 +13,17 @@ struct ArtistImage {
     var isLive: Bool
 }
 
+/// en kort stump bevægelse fra den officielle video (en række billeder i rækkefølge)
+struct MotionLoop {
+    var frames: [NSImage]      // ~1,5 s af videoen, så man ser bevægelsen
+    var fps: Double
+}
+
 /// alt visuals får om nummeret: billeder + et par linjer af historien bag nummeret
 struct TrackWorld {
     var images: [ArtistImage] = []
     var story: [String] = []
+    var motion: [MotionLoop] = []     // korte levende stumper fra den officielle video
 }
 
 /// ingen politiske billeder: titel/beskrivelse med disse ord springes over
@@ -46,11 +53,13 @@ actor ArtistImages {
         let key = [artist, title, album].map(CoverFetcher.normalize).joined(separator: "|")
         if let w = worlds[key] { return w }
 
-        // nummerets OFFICIELLE musikvideo (Apples klip) + nummerets/albummets Wikipedia-side
-        async let video = Self.officialVideoFrames(artist: artist, title: title)
+        // nummerets OFFICIELLE musikvideo (Apples klip): stills + korte levende stumper
+        async let video = Self.officialVideo(artist: artist, title: title)
         async let trackPage = Self.findPage(name: title, artist: artist, kind: "song")
         async let albumPage = Self.findPage(name: album, artist: artist, kind: "album")
-        let (vid, tp, ap) = await (video, trackPage, albumPage)
+        let (vidPair, tp, ap) = await (video, trackPage, albumPage)
+        let vid = vidPair.stills
+        let motion = vidPair.motion
 
         var story: [String] = []
         var trackImgs: [ArtistImage] = []
@@ -73,7 +82,7 @@ actor ArtistImages {
         // kunstnerens bredere univers (koncertfotos, kunstnerside, pressefoto) – hentes kun her, på klik
         let universe = await images(for: artist, title: title, year: year)
         imgs.append(contentsOf: universe)
-        let w = TrackWorld(images: imgs, story: story)
+        let w = TrackWorld(images: imgs, story: story, motion: motion)
         worlds[key] = w
         return w
     }
@@ -122,45 +131,64 @@ actor ArtistImages {
         }
     }
 
-    /// Finder nummerets officielle musikvideo i Apples database og trækker en række
-    /// billeder ud af forhåndsvisningsklippet (~30 s). Materialet er dermed nummerets
-    /// eget billedsprog – dynamisk og konkret omkring den officielle video.
-    private static func officialVideoFrames(artist: String, title: String) async -> [ArtistImage] {
+    /// Finder nummerets officielle musikvideo i Apples database og trækker ud af
+    /// forhåndsvisningsklippet (~30 s): både enkeltbilleder OG korte levende stumper,
+    /// så man ser en snert af bevægelsen (urene der tikker, robotterne på trappen, Beasties der løber).
+    private static func officialVideo(artist: String, title: String) async -> (stills: [ArtistImage], motion: [MotionLoop]) {
         var c = URLComponents(string: "https://itunes.apple.com/search")!
         c.queryItems = [URLQueryItem(name: "term", value: "\(artist) \(title)"),
                         URLQueryItem(name: "entity", value: "musicVideo"),
                         URLQueryItem(name: "limit", value: "12")]
         guard let u = c.url,
               let (d, _) = try? await URLSession.shared.data(from: u),
-              let res = try? JSONDecoder().decode(MVResult.self, from: d) else { return [] }
+              let res = try? JSONDecoder().decode(MVResult.self, from: d) else { return ([], []) }
         let wantA = CoverFetcher.normalize(artist), wantT = CoverFetcher.normalize(title)
-        // kunstner skal passe, og titlen skal ligne nummeret
         guard let hit = res.results.first(where: {
             let a = CoverFetcher.normalize($0.artistName ?? ""), t = CoverFetcher.normalize($0.trackName ?? "")
             let aOK = a == wantA || (!a.isEmpty && (a.contains(wantA) || wantA.contains(a)))
             let tOK = t == wantT || (!t.isEmpty && (t.contains(wantT) || wantT.contains(t)))
             return aOK && tOK
-        }), let p = hit.previewUrl, let vu = URL(string: p) else { return [] }
+        }), let p = hit.previewUrl, let vu = URL(string: p) else { return ([], []) }
 
         let asset = AVURLAsset(url: vu)
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 1280, height: 1280)
-        gen.requestedTimeToleranceBefore = .positiveInfinity
-        gen.requestedTimeToleranceAfter = .positiveInfinity
         let dur = (try? await asset.load(.duration))?.seconds ?? 28
-        guard dur > 2 else { return [] }
-        // mange billeder i rækkefølge hen over klippet -> føles som videoen i bevægelse
-        let n = 24
-        var out: [ArtistImage] = []
-        for i in 0..<n {
-            let sec = dur * (Double(i) + 0.5) / Double(n)
-            let time = CMTime(seconds: sec, preferredTimescale: 600)
-            guard let cg = try? gen.copyCGImage(at: time, actualTime: nil) else { continue }
-            let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-            out.append(ArtistImage(image: img, year: 0, label: "video", isLive: true))
+        guard dur > 2 else { return ([], []) }
+
+        func frame(_ sec: Double, tolerant: Bool) -> NSImage? {
+            let tol: CMTime = tolerant ? .positiveInfinity : CMTime(seconds: 0.03, preferredTimescale: 600)
+            gen.requestedTimeToleranceBefore = tol
+            gen.requestedTimeToleranceAfter = tol
+            guard let cg = try? gen.copyCGImage(at: CMTime(seconds: sec, preferredTimescale: 600), actualTime: nil)
+            else { return nil }
+            return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         }
-        return out
+
+        // enkeltbilleder spredt over klippet
+        var stills: [ArtistImage] = []
+        let n = 18
+        for i in 0..<n {
+            if let img = frame(dur * (Double(i) + 0.5) / Double(n), tolerant: true) {
+                stills.append(ArtistImage(image: img, year: 0, label: "video", isLive: true))
+            }
+        }
+
+        // korte levende stumper: ~1,3 s sammenhængende billeder = bevægelse
+        var motion: [MotionLoop] = []
+        let loopFPS = 14.0, loopLen = 1.3
+        for start in [dur * 0.22, dur * 0.55, dur * 0.8] {
+            guard start + loopLen < dur else { continue }
+            var frames: [NSImage] = []
+            var s = start
+            while s < start + loopLen {
+                if let img = frame(s, tolerant: false) { frames.append(img) }
+                s += 1.0 / loopFPS
+            }
+            if frames.count >= 8 { motion.append(MotionLoop(frames: frames, fps: loopFPS)) }
+        }
+        return (stills, motion)
     }
 
     /// find den specifikke Wikipedia-side for nummeret eller albummet (fx "Time (Pink Floyd song)").

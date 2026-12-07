@@ -320,7 +320,14 @@ final class Player: NSObject, ObservableObject {
 
 
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { @Sendable [weak self] _ in
-            Task { @MainActor [weak self] in self?.engineReset() }
+            // flere ændringer lige efter hinanden samles til én omkobling
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.resetItem?.cancel()
+                let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.engineReset() } }
+                self.resetItem = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: item)
+            }
         }
 
         let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { @Sendable [weak self] _ in
@@ -335,8 +342,17 @@ final class Player: NSObject, ObservableObject {
     func play(_ track: Track, queue q: [Track]) {
         queue = q.isEmpty ? [track] : q
         index = queue.firstIndex(of: track) ?? 0
-        load(track, autoplay: true)
+        // hurtige klik gennem flere albums: kun det sidst valgte indlæses (efter ~0,12 s)
+        pendingLoad?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.load(track, autoplay: true) }
+        }
+        pendingLoad = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
     }
+    private var pendingLoad: DispatchWorkItem?
+    private var resetItem: DispatchWorkItem?
+    private var connectedFormat: AVAudioFormat?
 
     func playAlbum(_ album: Album) {
         guard !album.tracks.isEmpty else { return }
@@ -479,10 +495,16 @@ final class Player: NSObject, ObservableObject {
         do {
             let f = try AVAudioFile(forReading: track.url)
             file = f
-            engine.disconnectNodeOutput(node)
-            engine.disconnectNodeOutput(eqUnit)
-            engine.connect(node, to: eqUnit, format: f.processingFormat)
-            engine.connect(eqUnit, to: engine.mainMixerNode, format: f.processingFormat)
+            // kobl kun lydkæden om, når formatet faktisk skifter (fx 44,1 -> 96 kHz),
+            // og med motoren stoppet – omkobling i en kørende motor kan fryse brugerfladen
+            if connectedFormat != f.processingFormat {
+                if engine.isRunning { engine.stop() }
+                engine.disconnectNodeOutput(node)
+                engine.disconnectNodeOutput(eqUnit)
+                engine.connect(node, to: eqUnit, format: f.processingFormat)
+                engine.connect(eqUnit, to: engine.mainMixerNode, format: f.processingFormat)
+                connectedFormat = f.processingFormat
+            }
             node.pan = Float(balance * 2 - 1)
             try startEngine()
             duration = Double(f.length) / f.processingFormat.sampleRate
@@ -719,10 +741,12 @@ final class Player: NSObject, ObservableObject {
         let wasPlaying = state == .playing
         generation += 1
         node.stop()
+        if engine.isRunning { engine.stop() }
         engine.disconnectNodeOutput(node)
         engine.disconnectNodeOutput(eqUnit)
         engine.connect(node, to: eqUnit, format: f.processingFormat)
         engine.connect(eqUnit, to: engine.mainMixerNode, format: f.processingFormat)
+        connectedFormat = f.processingFormat
         tapInstalled = false
         try? startEngine()
         schedule(from: AVAudioFramePosition(position * f.processingFormat.sampleRate))

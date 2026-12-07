@@ -171,7 +171,8 @@ final class VisualsEngine: ObservableObject {
     private var storyIdx = -1
 
     /// klassiske greb fra videoredigering
-    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion, collage }
+    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion, collage,
+                                     void, threshold, type, halftone }
 
     let size = CGSize(width: 1280, height: 720)
     private var rect: CGRect { CGRect(origin: .zero, size: size) }
@@ -198,6 +199,8 @@ final class VisualsEngine: ObservableObject {
     private var targetBars: Double = 0
     private var motionFX = 0
     private var collageLoop = 0
+    private var recentScenes: [Scene] = []
+    private var typeLines: [String] = []
     static let motionSpeed = 0.45
     private var collageVideo = false
     private var cutsSinceVideo = 0
@@ -434,6 +437,10 @@ final class VisualsEngine: ObservableObject {
         case .diptych: img = diptych(img, otherImg, swap: (beat / 4) % 2 == 1)
         case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
         case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
+        case .void:      img = void(img, seed: sceneBeat, hit: hit)
+        case .threshold:  img = threshold(img, seed: sceneBeat, since: sinceBeat, bass: bass)
+        case .type:       img = typeCard(img, seed: sceneBeat, beat: beat)
+        case .halftone:   img = halftone(img, seed: sceneBeat)
         case .collage:
             if let c = clipImg { img = collage(img, drift(c, c), seed: beat / 2, hit: hit) }
         case .motion:                                          // den levende stump kører i base – med en behandling ovenpå
@@ -540,6 +547,7 @@ final class VisualsEngine: ObservableObject {
         storyLine = ""
         motion = []
         motionLoop = -1
+        typeLines = [artist, title, album].filter { !$0.isEmpty }
         recent = []
         targetBars = 0
         guard !artist.isEmpty else { return }
@@ -603,15 +611,16 @@ final class VisualsEngine: ObservableObject {
         var pool: [Scene]
         switch intensity {
         // flere effekter tilbage (som i første udgave) – alle låst til takten
-        case ..<0.4: pool = [.dissolve, .exposure, .duotone, .mono, .detail, .exposure]
-        case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail, .mono, .glitch]
-        default:     pool = [.exposure, .diptych, .detail, .duotone, .mono, .glitch, .glitch]
+        case ..<0.4: pool = [.dissolve, .exposure, .duotone, .mono, .detail, .void, .threshold, .halftone, .type]
+        case ..<0.7: pool = [.exposure, .duotone, .diptych, .detail, .mono, .glitch, .void, .threshold, .halftone, .type]
+        default:     pool = [.diptych, .detail, .mono, .glitch, .glitch, .void, .threshold, .threshold, .halftone, .type]
         }
         // video er kun et lille krydderi: højst hvert 5. skift
         if !motion.isEmpty, cutsSinceVideo >= 4 { pool += [.motion] }
         if scene == .motion { pool.removeAll { $0 == .motion } }   // aldrig to videostumper i træk
         var next = pool.randomElement() ?? .dissolve
-        if next == scene { next = pool.randomElement() ?? .dissolve }
+        if next == scene || (next == .type && recentScenes.contains(.type)) { next = pool.filter { $0 != scene && $0 != .type }.randomElement() ?? .dissolve }
+        recentScenes.append(next); if recentScenes.count > 5 { recentScenes.removeFirst() }
         return next
     }
 
@@ -737,11 +746,11 @@ final class VisualsEngine: ObservableObject {
     private func graphicBreak(_ img: CIImage, seed: Int) -> CIImage {
         var r = SeededRandom(seed: UInt64(seed * 7 + 11))
         var out = img
-        let vertical = r.next(3) == 0
+        let vertical = false                      // kun vandrette brud – ingen lodrette streger
         for _ in 0..<(1 + r.next(3)) {
-            let white = r.next(5) == 0
+            let white = false                      // kun sorte bånd – ingen hvide streger
             let c = white ? CIColor(red: 0.92, green: 0.93, blue: 0.95) : CIColor(red: 0, green: 0, blue: 0)
-            let thick = CGFloat([2, 4, 14, 40, 90][r.next(5)])
+            let thick = CGFloat([14, 40, 90, 160][r.next(4)])
             let band = vertical
                 ? CGRect(x: CGFloat(r.next(Int(size.width))), y: 0, width: thick, height: size.height)
                 : CGRect(x: 0, y: CGFloat(r.next(Int(size.height))), width: size.width, height: thick)
@@ -777,7 +786,7 @@ final class VisualsEngine: ObservableObject {
                 out = strip.transformed(by: CGAffineTransform(translationX: sh, y: 0)).composited(over: out)
                 out = strip.transformed(by: CGAffineTransform(translationX: sh - (sh > 0 ? size.width : -size.width), y: 0))
                     .composited(over: out)
-                if h <= 6, abs(sh) > 4 {
+                if false, h <= 6, abs(sh) > 4 {
                     out = CIImage(color: CIColor(red: 0.95, green: 0.92, blue: 0.86, alpha: 0.7))
                         .cropped(to: CGRect(x: 0, y: y, width: size.width, height: 1)).composited(over: out)
                 }
@@ -834,6 +843,64 @@ final class VisualsEngine: ObservableObject {
         let bg = photo.applyingFilter("CIColorControls", parameters: ["inputBrightness": -0.12])
         let comp = inside.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: bg, kCIInputMaskImageKey: mask])
         return lines.composited(over: comp).cropped(to: rect)
+    }
+
+    // MARK: STROBFY-agtige greb: hårdt sort/hvidt, tomrum, typografi, raster
+
+    /// lille billede i et stort sort (eller hvidt) tomrum – som et værk på en væg
+    private func void(_ img: CIImage, seed: Int, hit: Double) -> CIImage {
+        var r = SeededRandom(seed: UInt64(seed * 13 + 5))
+        let white = r.next(3) == 0
+        let W = rect.width, H = rect.height
+        let w = W * CGFloat(14 + r.next(16)) / 100, h = H * CGFloat(30 + r.next(25)) / 100
+        let box = CGRect(x: (W - w) / 2 + CGFloat(r.next(Int(W * 0.3))) - W * 0.15, y: (H - h) / 2, width: w, height: h)
+        let inside = mono(img, hit: hit * 0.5).cropped(to: box)
+        let bg = CIImage(color: white ? CIColor(red: 0.95, green: 0.95, blue: 0.94) : .black).cropped(to: rect)
+        return inside.composited(over: bg)
+    }
+
+    /// hård tærskel: rent sort/hvidt, med vandrette skiver der forskydes på slaget
+    private func threshold(_ img: CIImage, seed: Int, since: Double, bass: Float) -> CIImage {
+        var r = SeededRandom(seed: UInt64(seed * 29 + 1))
+        let invert = r.next(2) == 0
+        var out = img.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0, "inputContrast": 4.0,
+                                                                     "inputBrightness": 0.05])
+        if invert { out = out.applyingFilter("CIColorInvert") }
+        return breakup(out.cropped(to: rect), seed: seed &+ Int(since * 3), since: since, bass: bass)
+    }
+
+    /// kunstner / titel / album i stor fed grotesk på sort eller hvidt, med billedet brudt ind
+    private func typeCard(_ img: CIImage, seed: Int, beat: Int) -> CIImage {
+        var r = SeededRandom(seed: UInt64(seed * 41 + 3))
+        let white = r.next(2) == 0
+        let lines = typeLines.isEmpty ? ["poly play"] : typeLines
+        let text = lines[(beat / 4) % lines.count]
+        let fg = white ? NSColor.black : NSColor.white
+        let font = NSFont(name: "HelveticaNeue-Bold", size: 96) ?? NSFont.boldSystemFont(ofSize: 96)
+        let para = NSMutableParagraphStyle(); para.lineSpacing = -12
+        let str = NSAttributedString(string: text.replacingOccurrences(of: " ", with: "\n"),
+                                     attributes: [.font: font, .foregroundColor: fg, .paragraphStyle: para, .kern: -2])
+        let bg = CIImage(color: white ? CIColor(red: 0.95, green: 0.95, blue: 0.94) : .black).cropped(to: rect)
+        guard let txt = CIFilter(name: "CIAttributedTextImageGenerator",
+                                 parameters: ["inputText": str, "inputScaleFactor": 1.0])?.outputImage else { return bg }
+        let placed = txt.transformed(by: CGAffineTransform(translationX: rect.width * 0.08,
+                                                           y: rect.height * 0.62 - txt.extent.height / 2))
+        var out = placed.composited(over: bg)
+        if r.next(2) == 0 {   // et glimt af billedet bryder ind som vandrette skiver
+            let strip = CGRect(x: 0, y: CGFloat(r.next(Int(rect.height * 0.6))), width: rect.width, height: rect.height * 0.18)
+            out = mono(img, hit: 0).cropped(to: strip).composited(over: out)
+        }
+        return out.cropped(to: rect)
+    }
+
+    /// prikraster i ren sort/hvid
+    private func halftone(_ img: CIImage, seed: Int) -> CIImage {
+        var r = SeededRandom(seed: UInt64(seed * 17 + 9))
+        let g = img.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0, "inputContrast": 1.6])
+        let out = g.applyingFilter("CIDotScreen", parameters: [
+            kCIInputCenterKey: CIVector(x: rect.midX, y: rect.midY),
+            kCIInputAngleKey: 0, kCIInputWidthKey: CGFloat(14 + r.next(26)), kCIInputSharpnessKey: 0.9])
+        return r.next(2) == 0 ? out.applyingFilter("CIColorInvert").cropped(to: rect) : out.cropped(to: rect)
     }
 
     private func mix(_ a: CIImage, _ b: CIImage, _ k: CGFloat) -> CIImage {

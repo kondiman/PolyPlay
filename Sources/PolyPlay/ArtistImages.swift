@@ -202,7 +202,7 @@ actor ArtistImages {
         // korte levende stumper: ~1,3 s sammenhængende billeder = bevægelse
         var motion: [MotionLoop] = []
         let loopFPS = 14.0, loopLen = 2.4
-        for start in stride(from: dur * 0.05, to: dur * 0.92, by: dur / 7).shuffled() {
+        for start in stride(from: dur * 0.03, to: dur * 0.93, by: dur / 10).shuffled() {   // op til 10 forskellige klip
             guard start + loopLen < dur else { continue }
             var frames: [NSImage] = []
             var s = start

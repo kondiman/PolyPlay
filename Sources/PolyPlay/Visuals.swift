@@ -213,6 +213,7 @@ final class VisualsEngine: ObservableObject {
     private var onsetsRecent: [Double] = []
     private var flash: Double = 0
     private var zoomIn = true
+    static let motionSpeed = 0.45
     private var scene: Scene = .dissolve
     private var sceneStart: Double = 0
     private var sceneBeat = 0
@@ -249,10 +250,17 @@ final class VisualsEngine: ObservableObject {
 
         // motion-scene: spil en kort levende stump fra den officielle video (bevægelse)
         if scene == .motion, motionLoop >= 0, motionLoop < motion.count {
+            // klippet spilles ÉN gang i slowmotion (~45 %) med bløde toninger mellem billederne;
+            // sidste billede bliver stående til næste skift
             let loop = motion[motionLoop]
-            motionTime += 1.0 / 30.0
-            let fi = Int(motionTime * loop.fps) % max(1, loop.frames.count)
+            motionTime += Self.motionSpeed / 30.0
+            let n = max(1, loop.frames.count)
+            let pos = min(motionTime * loop.fps, Double(n - 1))
+            let fi = Int(pos), fj = min(fi + 1, n - 1)
             prepareSource(loop.frames[fi], cache: false)
+            if fj != fi, let b = base, let nb = prepared(loop.frames[fj], cache: false) {
+                base = mix(b, nb.base, CGFloat(pos - Double(fi)))
+            }
         } else {
             prepareSource(chosen)
         }
@@ -327,7 +335,16 @@ final class VisualsEngine: ObservableObject {
             let tt = player.meter.position
             // aldrig før 4 takter; derefter klip PÅ et stortromme-anslag
             let minBars: Double = intensity > 0.72 ? 4 : 8
-            if driving {
+            // videoklip: når det er spillet én gang, skiftes der på næste slag
+            if scene == .motion, motionLoop >= 0, motionLoop < motion.count {
+                let loop = motion[motionLoop]
+                let clipLen = Double(loop.frames.count) / loop.fps / Self.motionSpeed
+                if sinceScene >= clipLen {
+                    var onBeatNow = false
+                    for b in map.beats where b > lastTT && b <= tt { onBeatNow = true; break }
+                    if onBeatNow || sinceScene > clipLen + barSec { doCut = true }
+                }
+            } else if driving {
                 var crossed = false
                 for k in map.kicks where k > lastTT && k <= tt { crossed = true; break }
                 if sinceScene >= minBars * barSec && crossed { doCut = true }
@@ -339,7 +356,10 @@ final class VisualsEngine: ObservableObject {
             lastTT = tt
         } else {
             // streams / numre uden læst rytme: blødt, tidsstyret skift
-            if sinceScene > (rate < 0.4 ? 28 : 18) { doCut = true }
+            if scene == .motion, motionLoop >= 0, motionLoop < motion.count {
+                let loop = motion[motionLoop]
+                if sinceScene >= Double(loop.frames.count) / loop.fps / Self.motionSpeed { doCut = true }
+            } else if sinceScene > (rate < 0.4 ? 28 : 18) { doCut = true }
         }
 
         // hårdt klip kun i energiske sektioner; ellers altid blød crossfade
@@ -591,14 +611,14 @@ final class VisualsEngine: ObservableObject {
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let ne = src.extent
         src = src.transformed(by: CGAffineTransform(translationX: (size.width - ne.width) / 2, y: (size.height - ne.height) / 2))
-        // varm, falmet filmtone (boards of canada): dæmpet farve, bløde sorte, let gul-grøn vask
-        src = src.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.34, "inputContrast": 0.96,
+        // varm filmtone med farverne bevaret: let varm vask, bløde sorte
+        src = src.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.95, "inputContrast": 1.04,
                                                                  "inputBrightness": 0.02])
             .applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: 0.98, y: 0.02, z: 0, w: 0),
                 "inputGVector": CIVector(x: 0.01, y: 0.96, z: 0.02, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0.03, z: 0.82, w: 0),
-                "inputBiasVector": CIVector(x: 0.05, y: 0.045, z: 0.02, w: 0)])
+                "inputBVector": CIVector(x: 0, y: 0.03, z: 0.92, w: 0),
+                "inputBiasVector": CIVector(x: 0.03, y: 0.025, z: 0.01, w: 0)])
             // løft sorte en anelse (falmet, ikke dyb kontrast)
             .applyingFilter("CIToneCurve", parameters: [
                 "inputPoint0": CIVector(x: 0, y: 0.06), "inputPoint1": CIVector(x: 0.25, y: 0.30),

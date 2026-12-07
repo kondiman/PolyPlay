@@ -8,7 +8,7 @@ import CoreImage
 //   efter 2 min -> overtager playerens vindue, efter 5 min -> hele skærmen.
 // Klik på coveret starter dem med det samme. Enhver bevægelse/tast stopper dem.
 //
-// Alt regnes på grafikkortet med Core Image (ca. 30 billeder i sekundet i 1280×720).
+// Alt regnes på grafikkortet med Core Image (ca. 24 billeder i sekundet i 960×540).
 
 @MainActor
 final class VisualsController: ObservableObject {
@@ -173,7 +173,8 @@ final class VisualsEngine: ObservableObject {
     /// klassiske greb fra videoredigering
     enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion }
 
-    let size = CGSize(width: 1280, height: 720)
+    let size = CGSize(width: 960, height: 540)          // lettere for CPU; skaleres op i vinduet
+    static let fps = 24.0
     private var rect: CGRect { CGRect(origin: .zero, size: size) }
     private let ctx = CIContext(options: [.cacheIntermediates: false])
     private let layers = NSHashTable<CALayer>.weakObjects()
@@ -225,7 +226,7 @@ final class VisualsEngine: ObservableObject {
         guard timer == nil else { return }
         prev = nil
         t = 0
-        let tm = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        let tm = Timer(timeInterval: 1.0 / Self.fps, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.step() }
         }
         RunLoop.main.add(tm, forMode: .common)
@@ -242,7 +243,7 @@ final class VisualsEngine: ObservableObject {
 
     private func step() {
         guard let player, !layers.allObjects.isEmpty else { return }
-        t += 1.0 / 30.0
+        t += 1.0 / Self.fps
         loadPool(player)
         let chosen = (poolIdx >= 0 && poolIdx < pool.count) ? pool[poolIdx].image : player.artwork
         let nextIdx = pool.isEmpty ? -1 : (poolIdx + 1 >= pool.count ? -1 : poolIdx + 1)
@@ -253,12 +254,12 @@ final class VisualsEngine: ObservableObject {
             // klippet spilles ÉN gang i slowmotion (~45 %) med bløde toninger mellem billederne;
             // sidste billede bliver stående til næste skift
             let loop = motion[motionLoop]
-            motionTime += Self.motionSpeed / 30.0
+            motionTime += Self.motionSpeed / Self.fps
             let n = max(1, loop.frames.count)
             let pos = min(motionTime * loop.fps, Double(n - 1))
             let fi = Int(pos), fj = min(fi + 1, n - 1)
-            prepareSource(loop.frames[fi], cache: false)
-            if fj != fi, let b = base, let nb = prepared(loop.frames[fj], cache: false) {
+            prepareSource(loop.frames[fi])
+            if fj != fi, let b = base, let nb = prepared(loop.frames[fj]) {
                 base = mix(b, nb.base, CGFloat(pos - Double(fi)))
             }
         } else {
@@ -385,7 +386,7 @@ final class VisualsEngine: ObservableObject {
                 label = poolIdx >= 0 ? pool[poolIdx].label : ""
             }
         }
-        flash = max(0, flash - 1.0 / 30.0 / 0.6)
+        flash = max(0, flash - 1.0 / Self.fps / 0.6)
 
         // --- billedet
         let hit = exp(-sinceBeat * 4)                       // 1 på slaget, falder hurtigt
@@ -457,7 +458,7 @@ final class VisualsEngine: ObservableObject {
         if let grain { img = grain.composited(over: img) }
 
         // jævnt, blødt lysslør (bloom) – konstant, ingen puls på bassen
-        img = img.applyingFilter("CIBloom", parameters: ["inputRadius": 18, "inputIntensity": 0.6]).cropped(to: rect)
+        img = img.applyingFilter("CIBloom", parameters: ["inputRadius": 12, "inputIntensity": 0.6]).cropped(to: rect)
         img = img.applyingFilter("CIVignette", parameters: ["inputIntensity": 0.9, "inputRadius": 1.6]).cropped(to: rect)
 
         guard let cg = ctx.createCGImage(img, from: rect) else { return }
@@ -626,7 +627,7 @@ final class VisualsEngine: ObservableObject {
                 "inputPoint4": CIVector(x: 1, y: 0.95)])
         let out = (base: src.clampedToExtent(), soft: src.clampedToExtent().applyingGaussianBlur(sigma: 20))
         if cache, let art {
-            if preparedCache.count > 24 { preparedCache.removeAll() }
+            if preparedCache.count > 40 { preparedCache.removeAll() }
             preparedCache[ObjectIdentifier(art)] = out
         }
         return out

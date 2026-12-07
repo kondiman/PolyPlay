@@ -123,6 +123,7 @@ actor ArtistImages {
         let key = CoverFetcher.normalize(artist) + "|" + CoverFetcher.normalize(title)
         if let v = videos[key] { return v }
         let v = await Self.officialVideo(artist: artist, title: title)
+        if videos.count >= 2 { videos.removeAll() }      // hold hukommelsen nede
         videos[key] = v
         return v
     }
@@ -174,44 +175,66 @@ actor ArtistImages {
         try? FileManager.default.moveItem(at: tmp, to: local)
         defer { try? FileManager.default.removeItem(at: local) }
 
-        let asset = AVURLAsset(url: local)
-        let gen = AVAssetImageGenerator(asset: asset)
-        gen.appliesPreferredTrackTransform = true
-        gen.maximumSize = CGSize(width: 1280, height: 1280)
-        let dur = (try? await asset.load(.duration))?.seconds ?? 28
-        guard dur > 2 else { return ([], []) }
+        // ÉN gennemlæsning af klippet på en egen tråd (ikke tusind søgninger), i lille opløsning,
+        // så hverken netværk, CPU eller hukommelse bliver blokeret for resten af appen
+        return await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .utility).async {
+                cont.resume(returning: Self.decode(url: local))
+            }
+        }
+    }
 
-        func frame(_ sec: Double, tolerant: Bool) -> NSImage? {
-            let tol: CMTime = tolerant ? .positiveInfinity : CMTime(seconds: 0.03, preferredTimescale: 600)
-            gen.requestedTimeToleranceBefore = tol
-            gen.requestedTimeToleranceAfter = tol
-            guard let cg = try? gen.copyCGImage(at: CMTime(seconds: sec, preferredTimescale: 600), actualTime: nil)
+    private static let decodeCtx = CIContext(options: [.cacheIntermediates: false])
+
+    private static func decode(url: URL) -> (stills: [ArtistImage], motion: [MotionLoop]) {
+        let asset = AVURLAsset(url: url)
+        guard let track = asset.tracks(withMediaType: .video).first,
+              let reader = try? AVAssetReader(asset: asset) else { return ([], []) }
+        let nat = track.naturalSize.applying(track.preferredTransform)
+        let w = abs(nat.width), h = abs(nat.height)
+        let sc = min(1, 640 / max(1, max(w, h)))
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: Int(w * sc), kCVPixelBufferHeightKey as String: Int(h * sc)])
+        out.alwaysCopiesSampleData = false
+        guard reader.canAdd(out) else { return ([], []) }
+        reader.add(out)
+        guard reader.startReading() else { return ([], []) }
+        let dur = max(2, asset.duration.seconds.isFinite ? asset.duration.seconds : 28)
+
+        // 14 stills spredt over klippet + 6 klip á 2,4 s ved 10 billeder/s
+        let stillTimes = (0..<14).map { dur * (Double($0) + 0.5) / 14 }
+        let loopFPS = 10.0, loopLen = 2.4
+        let starts = stride(from: dur * 0.04, to: dur - loopLen, by: (dur - loopLen) / 6).prefix(6).map { $0 }
+        var stills: [ArtistImage] = []
+        var loops: [[NSImage]] = Array(repeating: [], count: starts.count)
+        var nextStill = 0
+        var nextLoopT = starts.map { $0 }
+
+        func image(_ sb: CMSampleBuffer) -> NSImage? {
+            guard let pb = CMSampleBufferGetImageBuffer(sb),
+                  let cg = decodeCtx.createCGImage(CIImage(cvPixelBuffer: pb),
+                                                   from: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb)))
             else { return nil }
             return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         }
 
-        // enkeltbilleder spredt over klippet
-        var stills: [ArtistImage] = []
-        let n = 18
-        for i in 0..<n {
-            if let img = frame(dur * (Double(i) + 0.5) / Double(n), tolerant: true) {
-                stills.append(ArtistImage(image: img, year: 0, label: "video", isLive: true))
+        while let sb = out.copyNextSampleBuffer() {
+            let ts = CMSampleBufferGetPresentationTimeStamp(sb).seconds
+            var img: NSImage? = nil
+            if nextStill < stillTimes.count, ts >= stillTimes[nextStill] {
+                img = image(sb)
+                if let img { stills.append(ArtistImage(image: img, year: 0, label: "video", isLive: true)) }
+                nextStill += 1
+            }
+            for k in 0..<starts.count where ts >= nextLoopT[k] && ts < starts[k] + loopLen {
+                if img == nil { img = image(sb) }
+                if let img { loops[k].append(img) }
+                nextLoopT[k] += 1 / loopFPS
             }
         }
-
-        // korte levende stumper: ~1,3 s sammenhængende billeder = bevægelse
-        var motion: [MotionLoop] = []
-        let loopFPS = 14.0, loopLen = 2.4
-        for start in stride(from: dur * 0.03, to: dur * 0.93, by: dur / 10).shuffled() {   // op til 10 forskellige klip
-            guard start + loopLen < dur else { continue }
-            var frames: [NSImage] = []
-            var s = start
-            while s < start + loopLen {
-                if let img = frame(s, tolerant: false) { frames.append(img) }
-                s += 1.0 / loopFPS
-            }
-            if frames.count >= 8 { motion.append(MotionLoop(frames: frames, fps: loopFPS)) }
-        }
+        reader.cancelReading()
+        let motion = loops.filter { $0.count >= 8 }.map { MotionLoop(frames: $0, fps: loopFPS) }.shuffled()
         return (stills, motion)
     }
 

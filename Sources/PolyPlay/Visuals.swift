@@ -436,7 +436,9 @@ final class VisualsEngine: ObservableObject {
                 dissolveFrom = (hardCutNow || preBlended) ? nil : prev
                 dissolveStart = t
                 // videobilleder vises i rækkefølge, så ikoniske klip (robotterne, bilen) læses som videoen
-                poolIdx = poolIdx + 1 >= pool.count ? -1 : poolIdx + 1
+                // coveret kun en sjælden gang (ca. hvert 8. skift, aldrig to gange i træk)
+                if poolIdx >= 0, pool.count > 2, Int.random(in: 0..<8) == 0 { poolIdx = -1 }
+                else { poolIdx = pool.isEmpty ? -1 : (poolIdx + 1) % pool.count }
                 label = poolIdx >= 0 ? pool[poolIdx].label : ""
             }
         }
@@ -703,7 +705,7 @@ final class VisualsEngine: ObservableObject {
         let ne = src.extent
         src = src.transformed(by: CGAffineTransform(translationX: (size.width - ne.width) / 2, y: (size.height - ne.height) / 2))
         // varm filmtone med farverne bevaret: let varm vask, bløde sorte
-        src = src.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.95, "inputContrast": 1.04,
+        src = src.applyingFilter("CIColorControls", parameters: ["inputSaturation": 1.14, "inputContrast": 1.04,
                                                                  "inputBrightness": 0.02])
             .applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: 0.98, y: 0.02, z: 0, w: 0),

@@ -61,9 +61,12 @@ actor BeatAnalyzer {
     private static func analyze(_ url: URL) -> BeatMap? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let fmt = file.processingFormat
-        let sr = fmt.sampleRate
+        let srIn = fmt.sampleRate
+        // kun bassen er interessant: 8 samples lægges sammen til ét (≈5,5 kHz) – 8x mindre regnearbejde
+        let dec = 8
+        let sr = srIn / Double(dec)
         let hopN = max(1, Int(sr * hop))
-        let chunk = AVAudioFrameCount(sr)                      // læs ét sekund ad gangen
+        let chunk = AVAudioFrameCount(srIn)                    // læs ét sekund ad gangen
         guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunk) else { return nil }
 
         // stortromme-bånd 80-120 Hz: højpas ved 80 (x - lavpas80) og derefter lavpas ved 120.
@@ -81,10 +84,12 @@ actor BeatAnalyzer {
             let frames = Int(buf.frameLength)
             if frames == 0 { break }
             guard let ch = buf.floatChannelData else { return nil }
-            for i in 0..<frames {
+            var i0 = 0
+            while i0 + dec <= frames {
                 var x: Float = 0
-                for c in 0..<channels { x += ch[c][i] }
-                x /= Float(channels)
+                for i in i0..<(i0 + dec) { for c in 0..<channels { x += ch[c][i] } }
+                x /= Float(channels * dec)
+                i0 += dec
                 lp80 += a80 * (x - lp80)          // alt under ~80 Hz
                 let hp = x - lp80                 // over 80 Hz
                 band += a120 * (hp - band)        // ... og under ~120 Hz

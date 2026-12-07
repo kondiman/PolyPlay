@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import AppKit
 import Accelerate
 import AppKit
 import Combine
@@ -322,7 +323,7 @@ final class Player: NSObject, ObservableObject {
             Task { @MainActor [weak self] in self?.engineReset() }
         }
 
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { @Sendable [weak self] _ in
+        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { @Sendable [weak self] _ in
             Task { @MainActor [weak self] in self?.tick() }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -775,13 +776,14 @@ final class Player: NSObject, ObservableObject {
         for i in 0..<s.count {
             let target: Float = playing ? spectrumTarget[i] : 0
             let diff = target - s[i]
-            let k: Float = diff > 0 ? 0.42 : 0.10
+            let k: Float = diff > 0 ? 0.66 : 0.19        // 30 Hz (samme fornemmelse som før ved 60)
             let v = s[i] + diff * k
             if abs(v - s[i]) > 0.0005 { changed = true }
             s[i] = v
-            spectrumTarget[i] *= 0.90
+            spectrumTarget[i] *= 0.81
         }
-        if changed { spectrum = s }
+        // intet at tegne, når vinduet ikke kan ses (skjult, minimeret, anden skærm)
+        if changed, AppVisibility.shared.visible { spectrum = s }
     }
 
     private func loadArtwork(_ t: Track) {
@@ -916,5 +918,27 @@ extension Player: AVPlayerItemMetadataOutputPushDelegate {
         }
         guard let t = title, !t.isEmpty else { return }
         Task { @MainActor [weak self] in self?.setStreamTitle(t) }
+    }
+}
+
+
+/// er der et synligt vindue? (macOS siger til, når vinduer er dækket, minimeret eller app'en skjult)
+@MainActor
+final class AppVisibility {
+    static let shared = AppVisibility()
+    private(set) var visible = true
+    private init() {
+        for n in [NSWindow.didChangeOcclusionStateNotification, NSApplication.didHideNotification,
+                  NSApplication.didUnhideNotification, NSWindow.didMiniaturizeNotification,
+                  NSWindow.didDeminiaturizeNotification] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { AppVisibility.shared.update() }
+            }
+        }
+    }
+    func update() {
+        visible = !NSApp.isHidden && NSApp.windows.contains {
+            $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible)
+        }
     }
 }

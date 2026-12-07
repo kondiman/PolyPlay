@@ -78,7 +78,7 @@ actor ArtistImages {
         }
         // kunstnerens bredere univers (koncertfotos, kunstnerside, pressefoto) – hentes kun her, på klik
         let w = TrackWorld(images: imgs, story: story, motion: [])
-        worlds[key] = w
+        if !Task.isCancelled { worlds[key] = w }     // gem ikke et halvt hentet resultat
         return w
     }
 
@@ -124,7 +124,7 @@ actor ArtistImages {
         if let v = videos[key] { return v }
         let v = await Self.officialVideo(artist: artist, title: title)
         if videos.count >= 2 { videos.removeAll() }      // hold hukommelsen nede
-        videos[key] = v
+        if !Task.isCancelled { videos[key] = v }
         return v
     }
 

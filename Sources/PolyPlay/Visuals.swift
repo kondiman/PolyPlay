@@ -1,6 +1,9 @@
 import SwiftUI
 import AppKit
 import CoreImage
+import Metal
+import CoreVideo
+import IOSurface
 
 // MARK: - visuals: abstrakt, dæmpet kunst ud fra coveret, koblet til musikken
 //
@@ -36,6 +39,15 @@ final class VisualsController: ObservableObject {
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        // lukkes eller minimeres vinduet, stopper visuals og al hentning med det samme
+        for n in [NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, self.mode != .off, (note.object as? NSWindow) !== self.fsWindow else { return }
+                    self.stop()
+                }
+            }
+        }
     }
 
     /// klik på coveret – det ENESTE der starter visuals (og først her hentes billeder fra nettet)
@@ -176,7 +188,16 @@ final class VisualsEngine: ObservableObject {
     let size = CGSize(width: 960, height: 540)          // lettere for CPU; skaleres op i vinduet
     static let fps = 24.0
     private var rect: CGRect { CGRect(origin: .zero, size: size) }
-    private let ctx = CIContext(options: [.cacheIntermediates: false])
+    private let ctx: CIContext = {
+        if let dev = MTLCreateSystemDefaultDevice() {
+            return CIContext(mtlDevice: dev, options: [.cacheIntermediates: false, .priorityRequestLow: true])
+        }
+        return CIContext(options: [.cacheIntermediates: false])
+    }()
+    private var surfaces: [CVPixelBuffer] = []
+    private var bufIdx = 0
+    private var frameNo = 0
+    private var calmNow = false
     private let layers = NSHashTable<CALayer>.weakObjects()
     private weak var player: Player?
     private var timer: Timer?
@@ -214,6 +235,7 @@ final class VisualsEngine: ObservableObject {
     private var onsetsRecent: [Double] = []
     private var flash: Double = 0
     private var zoomIn = true
+    private var netTasks: [Task<Void, Never>] = []
     static let motionSpeed = 0.45
     private var scene: Scene = .dissolve
     private var sceneStart: Double = 0
@@ -237,6 +259,11 @@ final class VisualsEngine: ObservableObject {
         timer?.invalidate()
         timer = nil
         prev = nil
+        // al hentning og analyse stopper, når visuals lukkes – intet kører i baggrunden
+        for task in netTasks { task.cancel() }
+        netTasks = []
+        poolKey = ""
+        beatURL = nil
     }
 
     // MARK: et billede
@@ -332,6 +359,7 @@ final class VisualsEngine: ObservableObject {
         let sinceScene = t - sceneStart                 // altid motorens eget ur (sekunder)
         // energisk sektion (fast, kraftig stortromme)? Kun DA klippes der på anslagene.
         let driving = intensity > 0.5
+        calmNow = intensity < 0.4
         if let map = beatMap, player.current?.url == beatURL {
             let tt = player.meter.position
             // aldrig før 4 takter; derefter klip PÅ et stortromme-anslag
@@ -461,11 +489,33 @@ final class VisualsEngine: ObservableObject {
         img = img.applyingFilter("CIBloom", parameters: ["inputRadius": 12, "inputIntensity": 0.6]).cropped(to: rect)
         img = img.applyingFilter("CIVignette", parameters: ["inputIntensity": 0.9, "inputRadius": 1.6]).cropped(to: rect)
 
-        guard let cg = ctx.createCGImage(img, from: rect) else { return }
-        prev = CIImage(cgImage: cg)
+        // ingen tegning, når ingen kan se det; i rolige partier kun 2 af 3 billeder (≈16 pr. sek.)
+        frameNo &+= 1
+        let vis = layers.allObjects.contains { l in
+            guard let w = (l.delegate as? NSView)?.window ?? l.superlayer.flatMap({ ($0.delegate as? NSView)?.window }) else { return true }
+            return w.isVisible && !w.isMiniaturized && w.occlusionState.contains(.visible)
+        }
+        if !vis { return }
+        if calmNow, frameNo % 3 == 2 { return }
+
+        // tegnes direkte i en IOSurface på grafikkortet og vises uden at gå forbi CPU'en
+        bufIdx = (bufIdx + 1) % 3
+        if surfaces.count < 3 {
+            var pb: CVPixelBuffer?
+            let attrs: [String: Any] = [kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+                                        kCVPixelBufferMetalCompatibilityKey as String: true]
+            CVPixelBufferCreate(nil, Int(size.width), Int(size.height), kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pb)
+            guard let pb else { return }
+            surfaces.append(pb)
+            bufIdx = surfaces.count - 1
+        }
+        let pb = surfaces[bufIdx]
+        ctx.render(img, to: pb, bounds: rect, colorSpace: CGColorSpaceCreateDeviceRGB())
+        prev = CIImage(cvPixelBuffer: pb)
+        guard let surf = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for l in layers.allObjects { l.contents = cg }
+        for l in layers.allObjects { l.contents = surf }
         CATransaction.commit()
     }
 
@@ -488,6 +538,8 @@ final class VisualsEngine: ObservableObject {
         let key = CoverFetcher.normalize(artist) + "|\(year)|" + CoverFetcher.normalize(title)
         guard key != poolKey else { return }
         poolKey = key
+        for task in netTasks { task.cancel() }      // forrige nummers hentning stoppes
+        netTasks = []
         pool = []
         poolIdx = -1
         label = ""
@@ -499,7 +551,7 @@ final class VisualsEngine: ObservableObject {
         guard !artist.isEmpty else { return }
         // hvert nummer får sin egen rækkefølge og sit eget udvalg af album-/kunstnerbilleder
         let seed = UInt64(truncatingIfNeeded: key.hashValue)
-        Task { [weak self] in
+        netTasks.append(Task { [weak self] in
             var rng = SeededRandom(seed: seed)
             let w = await ArtistImages.shared.world(artist: artist, title: title, album: album, year: year)
             guard let self, self.poolKey == key else { return }
@@ -511,9 +563,9 @@ final class VisualsEngine: ObservableObject {
             let keep = max(6, rest.count * 3 / 5)
             self.pool = own + rest.prefix(keep) + self.pool     // behold bandbilleder der allerede er kommet
             self.story = w.story
-        }
+        })
         // kunstnerens univers flettes ind kilde for kilde, så snart hver er klar
-        Task { [weak self] in
+        netTasks.append(Task { [weak self] in
             for await batch in ArtistImages.shared.universe(artist: artist, year: year) {
                 guard let self, self.poolKey == key else { return }
                 var b = batch
@@ -528,10 +580,10 @@ final class VisualsEngine: ObservableObject {
                 merged.append(contentsOf: old)
                 self.pool = merged
             }
-        }
+        })
         // videoen hentes for sig og flettes ind, når den er klar
         if !title.isEmpty {
-            Task { [weak self] in
+            netTasks.append(Task { [weak self] in
                 let v = await ArtistImages.shared.video(artist: artist, title: title)
                 guard let self, self.poolKey == key, !(v.stills.isEmpty && v.motion.isEmpty) else { return }
                 var merged: [ArtistImage] = []
@@ -545,7 +597,7 @@ final class VisualsEngine: ObservableObject {
                 self.poolIdx = -1
                 self.motion = v.motion
                 self.motionFresh = true
-            }
+            })
         }
     }
 

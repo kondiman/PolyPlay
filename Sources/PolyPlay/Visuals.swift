@@ -316,7 +316,6 @@ final class VisualsEngine: ObservableObject {
         // til musikvideoen. Hvor tit afhænger af nummeret: rock skifter oftere, ambient sjældent.
         let bpm = beatMap?.bpm ?? 120
         let barSec = 4 * 60 / max(60, bpm)
-        let cutBars: Double = intensity > 0.7 ? 2 : (intensity > 0.4 ? 4 : 8)   // 2, 4 el. 8 takter
         let hardCut = intensity > 0.55                                          // rock: hårdt klip, ingen dissolve
 
         var doCut = false
@@ -325,26 +324,21 @@ final class VisualsEngine: ObservableObject {
         let driving = intensity > 0.5
         if let map = beatMap, player.current?.url == beatURL {
             let tt = player.meter.position
+            // aldrig før 4 takter; derefter klip PÅ et stortromme-anslag
+            let minBars: Double = intensity > 0.72 ? 4 : 8
             if driving {
-                // tæl stortromme-anslag siden sidste billede og klip på hvert N'te
-                var crossed = 0
-                for k in map.kicks where k > lastTT && k <= tt { crossed += 1 }
-                kickCount += crossed
-                let everyN = intensity > 0.72 ? 4 : 8          // rock tættere, ellers hvert 8.
-                if kickCount >= everyN {
-                    doCut = true; kickCount = 0
-                } else if sinceScene > 14 {                     // ingen anslag længe -> skift alligevel
-                    doCut = true; kickCount = 0
-                }
+                var crossed = false
+                for k in map.kicks where k > lastTT && k <= tt { crossed = true; break }
+                if sinceScene >= minBars * barSec && crossed { doCut = true }
+                else if sinceScene > 16 * barSec { doCut = true }
             } else {
-                // rolig sektion: intet kick-klip, blødt tidsstyret skift
-                kickCount = 0
-                if sinceScene > 16 { doCut = true }
+                // rolig sektion: lange, bløde overgange
+                if sinceScene > max(24, 8 * barSec) { doCut = true }
             }
             lastTT = tt
         } else {
             // streams / numre uden læst rytme: blødt, tidsstyret skift
-            if sinceScene > (rate < 0.4 ? 18 : 12) { doCut = true }
+            if sinceScene > (rate < 0.4 ? 28 : 18) { doCut = true }
         }
 
         // hårdt klip kun i energiske sektioner; ellers altid blød crossfade
@@ -402,7 +396,7 @@ final class VisualsEngine: ObservableObject {
 
         // skift af billede: lang, blød crossfade (det bærende greb)
         if let from = dissolveFrom {
-            let k = (t - dissolveStart) / 4.0
+            let k = (t - dissolveStart) / (driving ? 3.0 : 8.0)   // lange bløde overgange i rolige partier
             if k >= 1 { dissolveFrom = nil }
             else { img = mix(from, img, CGFloat(k * k * (3 - 2 * k))) }
         }

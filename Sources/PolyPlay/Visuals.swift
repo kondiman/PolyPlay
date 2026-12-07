@@ -240,7 +240,7 @@ final class VisualsEngine: ObservableObject {
     private var dipSwap = false
     private var cutCount = 0
     private var coverAgain = false
-    private var dipRun = 3
+    private var dipRuns = [3, 4]
     private var dipClip = 0
 
     /// to rammer fra SAMME videoklip i ét samlet forløb, ét billede pr. slag:
@@ -249,7 +249,13 @@ final class VisualsEngine: ObservableObject {
     private func diptychPair(beat: Int) -> (CIImage, CIImage)? {
         guard !motion.isEmpty else { return nil }
         let k = max(0, beat - sceneBeat)
-        let L = dipRun, block = k / L
+        // tilfældige løb (2-5 billeder), højst 3 skift mellem rammerne; billederne ligger i forlængelse
+        var block = 0, startOfBlock = 0
+        while block < dipRuns.count - 1, k >= startOfBlock + dipRuns[block] {
+            startOfBlock += dipRuns[block]; block += 1
+        }
+        let total = dipRuns.reduce(0, +)
+        let kk = min(k, total - 1)
         func img(_ idx: Int) -> CIImage? {
             var i = max(0, idx), c = dipClip
             while i >= motion[c % motion.count].frames.count {
@@ -260,8 +266,8 @@ final class VisualsEngine: ObservableObject {
             return prepared(motion[c % motion.count].frames[i])?.base
         }
         let active = block % 2
-        let still = block * L - 1                       // hvor den anden ramme slap
-        let fa = k, fs = max(0, still)
+        let still = startOfBlock - 1                    // hvor den anden ramme slap
+        let fa = kk, fs = max(0, still)
         guard let a = img(active == 0 ? fa : fs), let b = img(active == 1 ? fa : fs) else { return nil }
         return (a, b)
     }
@@ -423,6 +429,8 @@ final class VisualsEngine: ObservableObject {
                     for b in map.beats where b > lastTT && b <= tt { onBeatNow = true; break }
                     if onBeatNow || sinceScene > clipLen + barSec { doCut = true }
                 }
+            } else if scene == .diptych, !motion.isEmpty, beat - sceneBeat >= dipRuns.reduce(0, +) + 1 {
+                doCut = true                                    // rammerne er færdige – videre
             } else if driving {
                 var crossed = false
                 for k in map.kicks where k > lastTT && k <= tt { crossed = true; break }
@@ -456,7 +464,7 @@ final class VisualsEngine: ObservableObject {
             flash = Int.random(in: 0..<6) == 0 ? 0.6 : 0
             zoomIn = Bool.random()
             dipSwap = Bool.random()
-            dipRun = Bool.random() ? 3 : 4
+            dipRuns = (0..<Int.random(in: 2...4)).map { _ in Int.random(in: 2...5) }
             if !motion.isEmpty { dipClip = Int.random(in: 0..<motion.count) }
             panAngle = Double.random(in: 0..<(2 * .pi))
             if !pool.isEmpty {

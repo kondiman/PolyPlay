@@ -235,6 +235,7 @@ final class VisualsEngine: ObservableObject {
     private var onsetsRecent: [Double] = []
     private var flash: Double = 0
     private var zoomIn = true
+    private var panAngle = 0.0
     private var netTasks: [Task<Void, Never>] = []
     static let motionSpeed = 0.45
     private var scene: Scene = .dissolve
@@ -405,6 +406,7 @@ final class VisualsEngine: ObservableObject {
             // blødt fokus-glimt kun en sjælden gang (ca. hvert 6. skift)
             flash = Int.random(in: 0..<6) == 0 ? 0.6 : 0
             zoomIn = Bool.random()
+            panAngle = Double.random(in: 0..<(2 * .pi))
             if !pool.isEmpty {
                 // hårdt klip = intet dissolve (billedet springer på slaget); ellers blød crossfade
                 dissolveFrom = (hardCutNow || preBlended) ? nil : prev
@@ -424,7 +426,7 @@ final class VisualsEngine: ObservableObject {
         case .exposure: img = exposure(img, otherImg)
         case .mono: img = mono(img, hit: hit)
         case .duotone: img = duotone(img, hit: hit, dark: dark)
-        case .diptych: img = diptych(img, otherImg, swap: (beat / 4) % 2 == 1)
+        case .diptych: img = merge(img, otherImg)            // to billeder glider langsomt ind over hinanden
         case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
         case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
         case .motion: break                                    // den levende stump kører allerede i base
@@ -687,7 +689,9 @@ final class VisualsEngine: ObservableObject {
 
     /// meget langsom, kontinuerlig push-in og drift – flydende, aldrig pulserende
     private func drift(_ b: CIImage, _ s: CIImage) -> CIImage {
-        let dx = CGFloat(sin(t * 0.05)) * 34, dy = CGFloat(cos(t * 0.04)) * 18
+        // meget langsom panorering i en tilfældig retning pr. billede (ca. 70 px over 30 s)
+        let pp = CGFloat(min(1, max(0, (t - sceneStart) / 30)))
+        let dx = CGFloat(cos(panAngle)) * 70 * (pp - 0.5), dy = CGFloat(sin(panAngle)) * 40 * (pp - 0.5)
         // en meget lille, langsom zoom ind eller ud (4 % over 30 s) – billedet fylder altid hele skærmen
         let p = CGFloat(min(1, max(0, (t - sceneStart) / 30)))
         let z = max(1.03, zoomIn ? 1.04 + 0.04 * p : 1.08 - 0.04 * p)
@@ -727,6 +731,14 @@ final class VisualsEngine: ObservableObject {
     }
 
     /// diptykon: to billeder side om side i et filmisk 2.35:1-udsnit, siderne bytter på taktskift
+    /// to billeder i ét: det andet toner langsomt frem og væk igen oven i det første (ingen opdeling)
+    private func merge(_ img: CIImage, _ other: CIImage) -> CIImage {
+        let ph = (t - sceneStart) * 0.16
+        let k = CGFloat(0.55 * (0.5 - 0.5 * cos(ph)))
+        let o = other.transformed(by: CGAffineTransform(translationX: -CGFloat(cos(panAngle)) * 30 * CGFloat(min(1, (t - sceneStart) / 30)), y: 0))
+        return mix(img, o.cropped(to: rect), k).cropped(to: rect)
+    }
+
     private func diptych(_ img: CIImage, _ other: CIImage, swap: Bool) -> CIImage {
         let gap: CGFloat = 6
         let barH = (size.height - size.width / 2.35) / 2

@@ -306,7 +306,7 @@ actor ArtistImages {
                     g.addTask { await Self.artistPageImages(artist: artist) }
                     g.addTask { await Self.anyArtistImages(artist: artist) }
                     g.addTask { await Self.deezerPicture(artist: artist) }
-                    g.addTask { await Self.albumImages(artist: artist, near: year) }
+                    // ingen andre albumcovers – kun det aktuelle cover (som motoren selv bruger)
                     for await batch in g where !batch.isEmpty { cont.yield(batch) }
                 }
                 cont.finish()
@@ -363,7 +363,7 @@ actor ArtistImages {
         let query: Query?
     }
 
-    private static func liveImages(artist: String, near year0: Int, limit: Int = 14) async -> [ArtistImage] {
+    private static func liveImages(artist: String, near year0: Int, limit: Int = 24) async -> [ArtistImage] {
         var comps = URLComponents(string: "https://commons.wikimedia.org/w/api.php")!
         comps.queryItems = [
             URLQueryItem(name: "action", value: "query"),
@@ -464,13 +464,13 @@ actor ArtistImages {
             else { return nil }
             return URL(string: t)
         }
-        return await download(urls.shuffled(), label: "artist", limit: 8)
+        return await download(urls.shuffled(), label: "artist", limit: 14)
     }
 
     /// alle frie billeder af kunstneren på Commons (ikke kun koncerter)
     private static func anyArtistImages(artist: String) async -> [ArtistImage] {
-        let urls = await commonsSearch("\"\(artist)\" filetype:bitmap", count: 40)
-        return await download(urls, label: "artist", limit: 8)
+        let urls = await commonsSearch("\"\(artist)\" filetype:bitmap", count: 80)
+        return await download(urls.shuffled(), label: "artist", limit: 16)
     }
 
     /// kunstnerens pressefoto (Deezer, åben søgning uden konto)
@@ -533,7 +533,7 @@ actor ArtistImages {
         }
     }
 
-    private static func albumImages(artist: String, near year0: Int, limit: Int = 6) async -> [ArtistImage] {
+    private static func albumImages(artist: String, near year0: Int, limit: Int = 12) async -> [ArtistImage] {
         // 1) find kunstneren
         var s = URLComponents(string: "https://itunes.apple.com/search")!
         s.queryItems = [URLQueryItem(name: "term", value: artist),

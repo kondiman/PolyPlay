@@ -273,7 +273,7 @@ actor ArtistImages {
     private static func pageImages(page: String, label: String, limit: Int = 8) async -> [ArtistImage] {
         guard let d = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "generator", value: "images"),
                                   URLQueryItem(name: "gimlimit", value: "40"), URLQueryItem(name: "prop", value: "imageinfo"),
-                                  URLQueryItem(name: "iiprop", value: "url|size|mime|extmetadata"), URLQueryItem(name: "iiurlwidth", value: "960")]),
+                                  URLQueryItem(name: "iiprop", value: "url|size|mime|extmetadata"), URLQueryItem(name: "iiurlwidth", value: "1280")]),
               let pages = try? JSONDecoder().decode(WikiPages.self, from: d).query?.pages?.values
         else { return [] }
         var out: [ArtistImage] = []
@@ -301,32 +301,18 @@ actor ArtistImages {
             let a = CoverFetcher.normalize(artist)
             guard !a.isEmpty, !["unknown artist", "various artists"].contains(a) else { cont.finish(); return }
             let task = Task {
-                // samme kunstner igen (næste nummer): brug det der allerede er hentet –
-                // ellers bliver Wikimedia træt af os og svarer ikke
-                if let hit = await self.cachedUniverse(a) {
-                    cont.yield(hit); cont.finish(); return
-                }
-                var all: [ArtistImage] = []
                 await withTaskGroup(of: [ArtistImage].self) { g in
                     g.addTask { await Self.liveImages(artist: artist, near: year) }
                     g.addTask { await Self.artistPageImages(artist: artist) }
                     g.addTask { await Self.anyArtistImages(artist: artist) }
                     g.addTask { await Self.deezerPicture(artist: artist) }
                     // ingen andre albumcovers – kun det aktuelle cover (som motoren selv bruger)
-                    for await batch in g where !batch.isEmpty { all += batch; cont.yield(batch) }
+                    for await batch in g where !batch.isEmpty { cont.yield(batch) }
                 }
-                if !Task.isCancelled, !all.isEmpty { await self.storeUniverse(a, all) }
                 cont.finish()
             }
             cont.onTermination = { _ in task.cancel() }
         }
-    }
-
-    private var universeCache: [String: [ArtistImage]] = [:]
-    private func cachedUniverse(_ a: String) -> [ArtistImage]? { universeCache[a] }
-    private func storeUniverse(_ a: String, _ imgs: [ArtistImage]) {
-        if universeCache.count >= 3 { universeCache.removeAll() }    // hold hukommelsen nede
-        universeCache[a] = imgs
     }
 
     private var cache: [String: [ArtistImage]] = [:]
@@ -388,7 +374,7 @@ actor ArtistImages {
             URLQueryItem(name: "gsrlimit", value: "40"),
             URLQueryItem(name: "prop", value: "imageinfo"),
             URLQueryItem(name: "iiprop", value: "url|size|extmetadata"),
-            URLQueryItem(name: "iiurlwidth", value: "960"),
+            URLQueryItem(name: "iiurlwidth", value: "1280"),
         ]
         guard let url = comps.url else { return [] }
         var req = URLRequest(url: url)
@@ -467,7 +453,7 @@ actor ArtistImages {
         else { return [] }
         guard let d2 = await wiki([URLQueryItem(name: "titles", value: page), URLQueryItem(name: "generator", value: "images"),
                                    URLQueryItem(name: "gimlimit", value: "40"), URLQueryItem(name: "prop", value: "imageinfo"),
-                                   URLQueryItem(name: "iiprop", value: "url|size|mime|extmetadata"), URLQueryItem(name: "iiurlwidth", value: "960")]),
+                                   URLQueryItem(name: "iiprop", value: "url|size|mime|extmetadata"), URLQueryItem(name: "iiurlwidth", value: "1280")]),
               let pages = try? JSONDecoder().decode(WikiPages.self, from: d2).query?.pages?.values
         else { return [] }
         let urls = pages.compactMap { p -> URL? in
@@ -516,7 +502,7 @@ actor ArtistImages {
             URLQueryItem(name: "generator", value: "search"), URLQueryItem(name: "gsrsearch", value: query),
             URLQueryItem(name: "gsrnamespace", value: "6"), URLQueryItem(name: "gsrlimit", value: String(count)),
             URLQueryItem(name: "prop", value: "imageinfo"), URLQueryItem(name: "iiprop", value: "url|size|extmetadata"),
-            URLQueryItem(name: "iiurlwidth", value: "960")]
+            URLQueryItem(name: "iiurlwidth", value: "1280")]
         guard let url = comps.url else { return [] }
         var req = URLRequest(url: url)
         req.setValue("PolyPlay/1.0 (macOS music player; visuals)", forHTTPHeaderField: "User-Agent")

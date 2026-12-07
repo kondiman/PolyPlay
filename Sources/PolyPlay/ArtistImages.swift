@@ -150,24 +150,20 @@ actor ArtistImages {
     /// forhåndsvisningsklippet (~30 s): både enkeltbilleder OG korte levende stumper,
     /// så man ser en snert af bevægelsen (urene der tikker, robotterne på trappen, Beasties der løber).
     private static func officialVideo(artist: String, title: String) async -> (stills: [ArtistImage], motion: [MotionLoop]) {
+        var c = URLComponents(string: "https://itunes.apple.com/search")!
+        c.queryItems = [URLQueryItem(name: "term", value: "\(artist) \(cleanTitle(title))"),
+                        URLQueryItem(name: "entity", value: "musicVideo"),
+                        URLQueryItem(name: "limit", value: "12")]
+        guard let u = c.url,
+              let (d, _) = try? await URLSession.shared.data(from: u),
+              let res = try? JSONDecoder().decode(MVResult.self, from: d) else { return ([], []) }
         let wantA = CoverFetcher.normalize(artist), wantT = cleanTitle(title)
-        guard !wantT.isEmpty else { return ([], []) }
-        // prøv flere søgninger og lande (nogle videoer findes kun i ét katalog)
-        var found: MVResult.Item? = nil
-        search: for (term, country) in [("\(artist) \(wantT)", "US"), (wantT, "US"), ("\(artist) \(wantT)", "GB"), ("\(artist) \(wantT)", "DK")] {
-            var c = URLComponents(string: "https://itunes.apple.com/search")!
-            c.queryItems = [URLQueryItem(name: "term", value: term), URLQueryItem(name: "entity", value: "musicVideo"),
-                            URLQueryItem(name: "country", value: country), URLQueryItem(name: "limit", value: "25")]
-            guard let u = c.url, let (d, _) = try? await URLSession.shared.data(from: u),
-                  let res = try? JSONDecoder().decode(MVResult.self, from: d) else { continue }
-            for it in res.results where it.previewUrl != nil {
-                let a = CoverFetcher.normalize(it.artistName ?? ""), t = cleanTitle(it.trackName ?? "")
-                let aOK = a == wantA || (!a.isEmpty && (a.contains(wantA) || wantA.contains(a)))
-                let tOK = t == wantT || (!t.isEmpty && (t.contains(wantT) || wantT.contains(t)))
-                if aOK && tOK { found = it; break search }
-            }
-        }
-        guard let hit = found, let p = hit.previewUrl, let vu = URL(string: p) else { return ([], []) }
+        guard !wantT.isEmpty, let hit = res.results.first(where: {
+            let a = CoverFetcher.normalize($0.artistName ?? ""), t = cleanTitle($0.trackName ?? "")
+            let aOK = a == wantA || (!a.isEmpty && (a.contains(wantA) || wantA.contains(a)))
+            let tOK = t == wantT || (!t.isEmpty && (t.contains(wantT) || wantT.contains(t)))
+            return aOK && tOK
+        }), let p = hit.previewUrl, let vu = URL(string: p) else { return ([], []) }
 
         // hent klippet (~30 s, få MB) til en lokal fil først – at søge i en fjern fil
         // billede for billede er meget langsomt og giver ofte ingen frames
@@ -181,7 +177,7 @@ actor ArtistImages {
         let asset = AVURLAsset(url: local)
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
-        gen.maximumSize = CGSize(width: 960, height: 960)
+        gen.maximumSize = CGSize(width: 1280, height: 1280)
         let dur = (try? await asset.load(.duration))?.seconds ?? 28
         guard dur > 2 else { return ([], []) }
 
@@ -273,6 +269,27 @@ actor ArtistImages {
             if out.count >= limit { break }
         }
         return out
+    }
+
+    /// kunstnerens univers, leveret kilde for kilde så snart hver er hentet
+    /// (så visuals ikke står og venter på den langsomste kilde)
+    nonisolated func universe(artist: String, year: Int) -> AsyncStream<[ArtistImage]> {
+        AsyncStream { cont in
+            let a = CoverFetcher.normalize(artist)
+            guard !a.isEmpty, !["unknown artist", "various artists"].contains(a) else { cont.finish(); return }
+            let task = Task {
+                await withTaskGroup(of: [ArtistImage].self) { g in
+                    g.addTask { await Self.liveImages(artist: artist, near: year) }
+                    g.addTask { await Self.artistPageImages(artist: artist) }
+                    g.addTask { await Self.anyArtistImages(artist: artist) }
+                    g.addTask { await Self.deezerPicture(artist: artist) }
+                    g.addTask { await Self.albumImages(artist: artist, near: year) }
+                    for await batch in g where !batch.isEmpty { cont.yield(batch) }
+                }
+                cont.finish()
+            }
+            cont.onTermination = { _ in task.cancel() }
+        }
     }
 
     private var cache: [String: [ArtistImage]] = [:]

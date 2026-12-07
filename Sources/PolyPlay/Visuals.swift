@@ -17,17 +17,12 @@ final class VisualsController: ObservableObject {
     enum Mode { case off, window, fullscreen }
     @Published private(set) var mode: Mode = .off
 
-    static let windowAfter: TimeInterval = 120
-    static let fullscreenAfter: TimeInterval = 300
-
     let engine = VisualsEngine()
     private weak var player: Player?
     private weak var video: VideoController?
     private var timer: Timer?
-    private var lastIdle: TimeInterval = 0
     private var startedAt = Date()
     private var fsWindow: NSWindow?
-    private var prefetched: URL?
     private var inputMonitor: Any?
     private var mouseTravel: CGFloat = 0
 
@@ -35,6 +30,7 @@ final class VisualsController: ObservableObject {
         self.player = player
         self.video = video
         guard timer == nil else { return }
+        // kun til at lukke visuals igen når musikken stopper – INGEN auto-start, ingen baggrundshentning
         let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -42,7 +38,7 @@ final class VisualsController: ObservableObject {
         timer = t
     }
 
-    /// klik på coveret
+    /// klik på coveret – det ENESTE der starter visuals (og først her hentes billeder fra nettet)
     func startManual() {
         guard canRun else { return }
         start(.window)
@@ -61,38 +57,9 @@ final class VisualsController: ObservableObject {
         return player.state == .playing && !(video?.isActive ?? false)
     }
 
-    /// sekunder siden sidste tast/mus på hele Mac'en (som en pauseskærm)
-    private static func systemIdle() -> TimeInterval {
-        let any = CGEventType(rawValue: ~0) ?? .null
-        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
-    }
-
     private func tick() {
-        let idle = Self.systemIdle()
-        defer { lastIdle = idle }
-        // læs rytmen i nummeret på forhånd, så den er klar når visuals starter
-        if let u = player?.current?.url, u != prefetched {
-            prefetched = u
-            Task { _ = await BeatAnalyzer.shared.map(for: u) }
-        }
-        if mode != .off {
-            if !canRun { stop(); return }
-            // i fuld skærm lukker kun rigtige tryk/bevægelser (se inputMonitor)
-            if mode == .fullscreen { return }
-            let grace = Date().timeIntervalSince(startedAt) < 2.5
-            // aktivitet: idle-tiden er faldet tydeligt siden sidst
-            if !grace && idle < 0.6 && lastIdle > 1.5 { stop(); return }
-            if mode == .window, idle >= Self.fullscreenAfter { enterFullscreen() }
-            return
-        }
-        guard canRun else { return }
-        let windowVisible = NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized && !($0 is FullscreenWindow) }
-        if idle >= Self.fullscreenAfter {
-            start(.window)
-            enterFullscreen()
-        } else if idle >= Self.windowAfter, windowVisible {
-            start(.window)
-        }
+        // visuals kører kun, så længe musikken spiller; ellers luk. Intet andet i baggrunden.
+        if mode != .off, !canRun { stop() }
     }
 
     private func start(_ m: Mode) {
@@ -225,6 +192,7 @@ final class VisualsEngine: ObservableObject {
     private var poolIdx = -1
     private var dissolveFrom: CIImage?
     private var dissolveStart: Double = 0
+    private var lastTT: Double = 0           // afspilningstid ved forrige billede (til accent-klip)
     private var preparedCache: [ObjectIdentifier: (base: CIImage, soft: CIImage)] = [:]
 
     // analyse af musikken
@@ -327,24 +295,45 @@ final class VisualsEngine: ObservableObject {
         let intensity = min(1, max(0, rate / 2.6 * 0.6 + Double(energyAvg) * 0.8))
         let dark = brightAvg < 0.18
 
-        // --- scene: skiftes hver anden takt (eller hvert 8. sekund uden takt)
-        let barsDone = (beat - sceneBeat) / 16
-        // dissolve-scener blander allerede over til næste billede op til 1'eren (se nedenfor)
-        let preBlended = toChange != nil && (scene == .dissolve || scene == .exposure)
-        if (onBeat && pos == 0 && barsDone >= 1) || t - sceneStart > (rate < 0.4 ? 18 : (beatMap == nil ? 24 : 60)) {
+        // --- hvornår skiftes billede/scene?
+        // Med rytme: skift PRÆCIST på et stort stortromme-udslag (accent), så det føles timet
+        // til musikvideoen. Hvor tit afhænger af nummeret: rock skifter oftere, ambient sjældent.
+        let bpm = beatMap?.bpm ?? 120
+        let barSec = 4 * 60 / max(60, bpm)
+        let cutBars: Double = intensity > 0.7 ? 2 : (intensity > 0.4 ? 4 : 8)   // 2, 4 el. 8 takter
+        let hardCut = intensity > 0.55                                          // rock: hårdt klip, ingen dissolve
+
+        var doCut = false
+        if let map = beatMap, player.current?.url == beatURL {
+            let tt = player.meter.position
+            // krydsede vi en accent siden sidste billede, og er der gået nok takter?
+            let crossedAccent = map.accents.contains { $0 > lastTT && $0 <= tt }
+            if crossedAccent, tt - sceneStart >= cutBars * barSec {
+                doCut = true
+            } else if tt - sceneStart > cutBars * barSec + 2 * barSec {
+                doCut = true                                  // ingen accent dukkede op -> skift alligevel
+            }
+            lastTT = tt
+        } else {
+            // streams / numre uden læst rytme: blødt, tidsstyret skift
+            if t - sceneStart > (rate < 0.4 ? 18 : 12) { doCut = true }
+        }
+
+        // dissolve-scener blander over til næste billede op til klippet (kun ved bløde klip)
+        let preBlended = toChange != nil && !hardCut && (scene == .dissolve || scene == .exposure)
+        if doCut {
             scene = pickScene(intensity)
             sceneStart = t
             sceneBeat = beat
-            flash = intensity > 0.25 ? 1 : 0.6
-            // næste billede fra albummets univers; efter det sidste tilbage til coveret
+            flash = hardCut ? 0.3 : 0.6
             if !pool.isEmpty {
-                dissolveFrom = preBlended ? nil : prev
+                // hårdt klip = intet dissolve (billedet springer på slaget); ellers blød crossfade
+                dissolveFrom = (hardCut || preBlended) ? nil : prev
                 dissolveStart = t
-                // videobilleder vises i rækkefølge, så det læses som den officielle video
+                // videobilleder vises i rækkefølge, så ikoniske klip (robotterne, bilen) læses som videoen
                 poolIdx = poolIdx + 1 >= pool.count ? -1 : poolIdx + 1
                 label = poolIdx >= 0 ? pool[poolIdx].label : ""
             }
-
         }
         flash = max(0, flash - 1.0 / 30.0 / 0.6)
 

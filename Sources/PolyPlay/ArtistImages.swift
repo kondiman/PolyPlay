@@ -64,12 +64,15 @@ actor ArtistImages {
             albumImgs = await Self.pageImages(page: ap, label: "album")
         }
         // billeder fra den officielle video FØRST (nummerets eget billedsprog),
-        // derefter nummerets og albummets sider – intet andet
+        // derefter nummerets og albummets sider, og til sidst kunstnerens univers
         var imgs: [ArtistImage] = vid
         for i in 0..<max(trackImgs.count, albumImgs.count) {
             if i < trackImgs.count { imgs.append(trackImgs[i]) }
             if i < albumImgs.count { imgs.append(albumImgs[i]) }
         }
+        // kunstnerens bredere univers (koncertfotos, kunstnerside, pressefoto) – hentes kun her, på klik
+        let universe = await images(for: artist, title: title, year: year)
+        imgs.append(contentsOf: universe)
         let w = TrackWorld(images: imgs, story: story)
         worlds[key] = w
         return w

@@ -7,7 +7,8 @@ struct BeatMap {
     var bpm: Double
     var beats: [Double]        // tidspunkter (sek.) for hvert slag
     var downbeat: Int          // hvilket af de første fire slag der er 1'eren
-    var kicks: [Double]        // tidspunkter for stortrommer
+    var kicks: [Double]        // tidspunkter for stortrommer (80-120 Hz)
+    var accents: [Double]      // de STORE udslag – gode klippepunkter
 
     /// sidste slag på eller før t (indeks i beats), eller nil
     func beatIndex(at t: Double) -> Int? {
@@ -16,6 +17,11 @@ struct BeatMap {
 
     func lastKick(at t: Double) -> Double? {
         Self.lastIndex(kicks, atOrBefore: t).map { kicks[$0] }
+    }
+
+    /// første store udslag efter t (til at planlægge næste klip)
+    func nextAccent(after t: Double) -> Double? {
+        accents.first { $0 > t + 0.001 }
     }
 
     /// er slag i en 1'er?
@@ -60,9 +66,11 @@ actor BeatAnalyzer {
         let chunk = AVAudioFrameCount(sr)                      // læs ét sekund ad gangen
         guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunk) else { return nil }
 
-        // basenergi: lavpas omkring 150 Hz, energi pr. 10 ms
-        let a = Float(1 - exp(-2 * Double.pi * 150 / sr))
-        var y: Float = 0
+        // stortromme-bånd 80-120 Hz: højpas ved 80 (x - lavpas80) og derefter lavpas ved 120.
+        // Energien i netop dette bånd fanger stortrommen præcist, også i rock med meget andet i bassen.
+        let a80 = Float(1 - exp(-2 * Double.pi * 80 / sr))
+        let a120 = Float(1 - exp(-2 * Double.pi * 120 / sr))
+        var lp80: Float = 0, band: Float = 0
         var energy: [Float] = []
         energy.reserveCapacity(Int(Double(file.length) / Double(hopN)) + 1)
         var acc: Float = 0
@@ -77,8 +85,10 @@ actor BeatAnalyzer {
                 var x: Float = 0
                 for c in 0..<channels { x += ch[c][i] }
                 x /= Float(channels)
-                y += a * (x - y)
-                acc += y * y
+                lp80 += a80 * (x - lp80)          // alt under ~80 Hz
+                let hp = x - lp80                 // over 80 Hz
+                band += a120 * (hp - band)        // ... og under ~120 Hz
+                acc += band * band
                 n += 1
                 if n == hopN {
                     energy.append(acc / Float(hopN))
@@ -100,8 +110,10 @@ actor BeatAnalyzer {
 
         // stortrommer: lokale toppe over en tærskel (gennemsnit + 1,5 std i et vindue på 1 s)
         var kicks: [Double] = []
+        var accents: [Double] = []        // de STORE udslag – gode klippepunkter
         let w = 50
         var lastKick = -100
+        var lastAccent = -100
         for i in 1..<(nov.count - 1) {
             guard nov[i] > nov[i - 1], nov[i] >= nov[i + 1] else { continue }
             let lo = max(0, i - w), hi = min(nov.count, i + w)
@@ -119,6 +131,11 @@ actor BeatAnalyzer {
             if nov[i] > limit, nov[i] > 0.15, i - lastKick > 18 {
                 kicks.append(Double(i) * hop)
                 lastKick = i
+            }
+            // accent: et markant større udslag (fx stortrommen på 1'eren) – mindst 0,4 s mellem
+            if nov[i] > mean + 2.8 * sd, nov[i] > 0.3, i - lastAccent > 40 {
+                accents.append(Double(i) * hop)
+                lastAccent = i
             }
         }
 
@@ -173,6 +190,6 @@ actor BeatAnalyzer {
             }
             if s > downScore { downScore = s; down = off }
         }
-        return BeatMap(bpm: 60 / (period * hop), beats: beats, downbeat: down, kicks: kicks)
+        return BeatMap(bpm: 60 / (period * hop), beats: beats, downbeat: down, kicks: kicks, accents: accents)
     }
 }

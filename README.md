@@ -72,12 +72,12 @@ open "build/PolyPlay.app"
 
 Flydende, varme og falmede visuals (boards of canada-agtigt: dæmpet farve, filmkorn, bløde crossfades), bundet til nummerets officielle musikvideo, koblet til musikken (Core Image på grafikkortet). Ingen tekst – kun billedet.
 
-- **starter af sig selv** når musikken spiller og Mac'en ikke er rørt: efter **2 min** i playerens vindue, efter **5 min** i fuld skærm. **Klik på coveret** starter dem i vinduet; **dobbeltklik på coveret** eller **⌘F** går direkte i fuld skærm. Enhver tast, klik eller musebevægelse stopper dem.
+- **starter kun ved klik på coveret** (ingen auto-start). Klik = i vinduet, dobbeltklik eller ⌘F = fuld skærm. Billeder hentes fra nettet først når du starter dem – intet kører i baggrunden. Enhver tast, klik eller musebevægelse stopper dem.
 - **bundet til den officielle musikvideo:** for hvert nummer hentes nummerets officielle musikvideo (Apples ~30 s klip, lovligt, ingen konto), og visuals bygges af billeder trukket ud af klippet i rækkefølge, så det føles som videoen – naturligt og dynamisk, men bearbejdet.
 - **billeder af kunstneren:** coveret (kun et af mange), billederne fra nummerets (eller albummets) side på Wikipedia, koncertfotos fra albummets tid (Wikimedia Commons) kunstnerens egen Wikipedia-side, alle frie billeder af kunstneren på Commons, pressefoto (Deezer) og udgivelser fra samme periode (Apples musikdatabase). Billeder med politisk indhold (demonstrationer, valg, flag, krig o.l.) sorteres fra.
 - **greb fra videoredigering:** langsom push-in og lange dissolves · dobbelteksponering af to billeder · sort-hvid med høj kontrast og lysglimt på slaget · monotone i kold sort-blå/grå med fokus-træk på slaget · diptykon i 2.35:1 med klip på takten · ude af kontekst: små udsnit forstørret op, nyt udsnit på hvert slag · grafiske brud: hårde sorte/hvide bjælker på slaget · let signal-glitch (kun i hård musik). Ingen bøjning af billedet.
 - **rytmen læst på forhånd:** for filer analyseres hele bølgeformen, når nummeret starter: stortrommer, tempo, slag og 1-slaget i takten. Klip og billedskift lander præcist på 1-slaget, dissolves starter i god tid og er færdige lige på slaget, og de grafiske brud følger de rigtige stortrommer. Streams bruger den levende måling.
-- **kobling til lyden:** stortrommen findes af bassen; diskanten giver korn; tempo og energi vælger greb (rolig musik: dissolves og dobbelteksponering; hård musik: kontrast, klip og glitch). Sceneskift hver fjerde takt (roligt og subtilt) med et koldt, hvidt flash.
+- **timet til rytmen:** stortrommen findes på forhånd i 80-120 Hz-båndet, og billedskift sidder præcist på de store udslag (accenter). Rock skifter oftere (hvert 2.-4. takt, hårdt klip), ambient sjældnere (hvert 8. takt, blød crossfade).
 
 ## Beskyttelse af koden
 

@@ -635,10 +635,9 @@ final class VisualsEngine: ObservableObject {
     /// meget langsom, kontinuerlig push-in og drift – flydende, aldrig pulserende
     private func drift(_ b: CIImage, _ s: CIImage) -> CIImage {
         let dx = CGFloat(sin(t * 0.05)) * 34, dy = CGFloat(cos(t * 0.04)) * 18
-        // langsom zoom ind eller ud pr. billede (ca. 12 % over 20 s), aldrig puls
-        let p = CGFloat(min(1, (t - sceneStart) / 20))
-        let ease = p * p * (3 - 2 * p)
-        let z = zoomIn ? 1.03 + 0.12 * ease : 1.15 - 0.12 * ease
+        // en meget lille, langsom zoom ind eller ud (4 % over 30 s) – billedet fylder altid hele skærmen
+        let p = CGFloat(min(1, max(0, (t - sceneStart) / 30)))
+        let z = max(1.03, zoomIn ? 1.04 + 0.04 * p : 1.08 - 0.04 * p)
         let tr = CGAffineTransform(translationX: size.width / 2, y: size.height / 2)
             .scaledBy(x: z, y: z).translatedBy(x: -size.width / 2 + dx, y: -size.height / 2 + dy)
         return mix(b.transformed(by: tr), s.transformed(by: tr), 0.3).cropped(to: rect)

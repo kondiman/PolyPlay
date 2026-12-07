@@ -54,12 +54,9 @@ actor ArtistImages {
         if let w = worlds[key] { return w }
 
         // nummerets OFFICIELLE musikvideo (Apples klip): stills + korte levende stumper
-        async let video = Self.officialVideo(artist: artist, title: title)
         async let trackPage = Self.findPage(name: title, artist: artist, kind: "song")
         async let albumPage = Self.findPage(name: album, artist: artist, kind: "album")
-        let (vidPair, tp, ap) = await (video, trackPage, albumPage)
-        let vid = vidPair.stills
-        let motion = vidPair.motion
+        let (tp, ap) = await (trackPage, albumPage)
 
         var story: [String] = []
         var trackImgs: [ArtistImage] = []
@@ -74,7 +71,7 @@ actor ArtistImages {
         }
         // billeder fra den officielle video FØRST (nummerets eget billedsprog),
         // derefter nummerets og albummets sider, og til sidst kunstnerens univers
-        var imgs: [ArtistImage] = vid
+        var imgs: [ArtistImage] = []
         for i in 0..<max(trackImgs.count, albumImgs.count) {
             if i < trackImgs.count { imgs.append(trackImgs[i]) }
             if i < albumImgs.count { imgs.append(albumImgs[i]) }
@@ -82,7 +79,7 @@ actor ArtistImages {
         // kunstnerens bredere univers (koncertfotos, kunstnerside, pressefoto) – hentes kun her, på klik
         let universe = await images(for: artist, title: title, year: year)
         imgs.append(contentsOf: universe)
-        let w = TrackWorld(images: imgs, story: story, motion: motion)
+        let w = TrackWorld(images: imgs, story: story, motion: [])
         worlds[key] = w
         return w
     }
@@ -121,6 +118,26 @@ actor ArtistImages {
 
     // MARK: nummerets officielle musikvideo (Apples klip)
 
+    private var videos: [String: (stills: [ArtistImage], motion: [MotionLoop])] = [:]
+
+    /// hentes separat, så resten af billederne ikke venter på videoen
+    func video(artist: String, title: String) async -> (stills: [ArtistImage], motion: [MotionLoop]) {
+        let key = CoverFetcher.normalize(artist) + "|" + CoverFetcher.normalize(title)
+        if let v = videos[key] { return v }
+        let v = await Self.officialVideo(artist: artist, title: title)
+        videos[key] = v
+        return v
+    }
+
+    /// "Time (2011 Remaster)" -> "time"
+    private static func cleanTitle(_ t: String) -> String {
+        var s = t
+        for open in ["(", "[", " - "] {
+            if let r = s.range(of: open) { s = String(s[..<r.lowerBound]) }
+        }
+        return CoverFetcher.normalize(s.trimmingCharacters(in: .whitespaces))
+    }
+
     private struct MVResult: Decodable {
         let results: [Item]
         struct Item: Decodable {
@@ -136,21 +153,30 @@ actor ArtistImages {
     /// så man ser en snert af bevægelsen (urene der tikker, robotterne på trappen, Beasties der løber).
     private static func officialVideo(artist: String, title: String) async -> (stills: [ArtistImage], motion: [MotionLoop]) {
         var c = URLComponents(string: "https://itunes.apple.com/search")!
-        c.queryItems = [URLQueryItem(name: "term", value: "\(artist) \(title)"),
+        c.queryItems = [URLQueryItem(name: "term", value: "\(artist) \(cleanTitle(title))"),
                         URLQueryItem(name: "entity", value: "musicVideo"),
                         URLQueryItem(name: "limit", value: "12")]
         guard let u = c.url,
               let (d, _) = try? await URLSession.shared.data(from: u),
               let res = try? JSONDecoder().decode(MVResult.self, from: d) else { return ([], []) }
-        let wantA = CoverFetcher.normalize(artist), wantT = CoverFetcher.normalize(title)
-        guard let hit = res.results.first(where: {
-            let a = CoverFetcher.normalize($0.artistName ?? ""), t = CoverFetcher.normalize($0.trackName ?? "")
+        let wantA = CoverFetcher.normalize(artist), wantT = cleanTitle(title)
+        guard !wantT.isEmpty, let hit = res.results.first(where: {
+            let a = CoverFetcher.normalize($0.artistName ?? ""), t = cleanTitle($0.trackName ?? "")
             let aOK = a == wantA || (!a.isEmpty && (a.contains(wantA) || wantA.contains(a)))
             let tOK = t == wantT || (!t.isEmpty && (t.contains(wantT) || wantT.contains(t)))
             return aOK && tOK
         }), let p = hit.previewUrl, let vu = URL(string: p) else { return ([], []) }
 
-        let asset = AVURLAsset(url: vu)
+        // hent klippet (~30 s, få MB) til en lokal fil først – at søge i en fjern fil
+        // billede for billede er meget langsomt og giver ofte ingen frames
+        guard let (tmp, resp) = try? await URLSession.shared.download(from: vu),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return ([], []) }
+        let local = FileManager.default.temporaryDirectory
+            .appendingPathComponent("polyplay-mv-\(UUID().uuidString).m4v")
+        try? FileManager.default.moveItem(at: tmp, to: local)
+        defer { try? FileManager.default.removeItem(at: local) }
+
+        let asset = AVURLAsset(url: local)
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 1280, height: 1280)

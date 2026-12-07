@@ -194,6 +194,7 @@ final class VisualsEngine: ObservableObject {
     private var dissolveStart: Double = 0
     private var lastTT: Double = 0           // afspilningstid ved forrige billede (til accent-klip)
     private var kickCount = 0                 // stortromme-anslag siden sidste klip
+    private var motionFresh = false
     private var preparedCache: [ObjectIdentifier: (base: CIImage, soft: CIImage)] = [:]
 
     // korte levende stumper fra den officielle video
@@ -478,12 +479,38 @@ final class VisualsEngine: ObservableObject {
         motion = []
         motionLoop = -1
         guard !artist.isEmpty else { return }
+        // hvert nummer får sin egen rækkefølge og sit eget udvalg af album-/kunstnerbilleder
+        let seed = UInt64(truncatingIfNeeded: key.hashValue)
         Task { [weak self] in
+            var rng = SeededRandom(seed: seed)
             let w = await ArtistImages.shared.world(artist: artist, title: title, album: album, year: year)
             guard let self, self.poolKey == key else { return }
-            self.pool = w.images
+            var own = w.images.filter { $0.label == "track" }
+            var rest = w.images.filter { $0.label != "track" }
+            own.shuffle(using: &rng)
+            rest.shuffle(using: &rng)
+            // kun en del af de fælles billeder pr. nummer, så albummet ikke gentager sig
+            let keep = max(6, rest.count * 3 / 5)
+            self.pool = own + rest.prefix(keep)
             self.story = w.story
-            self.motion = w.motion
+        }
+        // videoen hentes for sig og flettes ind, når den er klar
+        if !title.isEmpty {
+            Task { [weak self] in
+                let v = await ArtistImages.shared.video(artist: artist, title: title)
+                guard let self, self.poolKey == key, !(v.stills.isEmpty && v.motion.isEmpty) else { return }
+                var merged: [ArtistImage] = []
+                var rest = self.pool[...]
+                for (i, img) in v.stills.enumerated() {
+                    merged.append(img)
+                    if i % 2 == 1, let r = rest.popFirst() { merged.append(r) }
+                }
+                merged.append(contentsOf: rest)
+                self.pool = merged
+                self.poolIdx = -1
+                self.motion = v.motion
+                self.motionFresh = true
+            }
         }
     }
 
@@ -514,7 +541,8 @@ final class VisualsEngine: ObservableObject {
         case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail]
         default:     pool = [.dissolve, .exposure, .diptych, .detail, .duotone]
         }
-        if !motion.isEmpty { pool += [.motion, .motion] }      // snert af bevægelse, med jævne mellemrum
+        if !motion.isEmpty { pool += [.motion, .motion, .motion] }      // snert af bevægelse, med jævne mellemrum
+        if motionFresh, !motion.isEmpty { motionFresh = false; return .motion }   // vis bevægelsen hurtigt, når den kommer
         var next = pool.randomElement() ?? .dissolve
         if next == scene { next = pool.randomElement() ?? .dissolve }
         return next
@@ -701,9 +729,13 @@ final class VisualsEngine: ObservableObject {
 }
 
 /// lille forudsigelig tilfældighed (samme slag -> samme komposition)
-struct SeededRandom {
+struct SeededRandom: RandomNumberGenerator {
     private var state: UInt64
     init(seed: UInt64) { state = seed &* 6364136223846793005 &+ 1442695040888963407 }
+    mutating func next() -> UInt64 {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        return state ^ (state >> 29)
+    }
     mutating func next(_ n: Int) -> Int {
         guard n > 0 else { return 0 }
         state = state &* 6364136223846793005 &+ 1442695040888963407

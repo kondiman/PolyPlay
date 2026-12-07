@@ -250,11 +250,27 @@ final class VisualsEngine: ObservableObject {
 
     func add(_ layer: CALayer) { layers.add(layer) }
 
+    /// alt fra forrige gang nulstilles. (Uret t starter forfra ved hver start; gamle tidsstempler
+    /// som sceneStart lå så langt "ude i fremtiden", at billedet stod stille – derfor frøs det
+    /// fra anden afspilning.) Kaldes ved start og ved hvert nyt nummer.
+    private func resetState() {
+        t = 0
+        prev = nil
+        base = nil; soft = nil; srcNS = nil
+        preparedCache.removeAll()
+        dissolveFrom = nil; dissolveStart = 0
+        scene = .dissolve; sceneStart = 0; sceneBeat = 0
+        beat = 0; lastBeatT = -10; intervals = []; onsetsRecent = []
+        lastTT = 0; kickCount = 0; flash = 0
+        motionLoop = -1; motionTime = 0
+        dipBar = -1; dipFrom = nil; dipTo = nil; dipStart = 0
+        poolIdx = -1
+    }
+
     func start(player: Player) {
         self.player = player
         guard timer == nil else { return }
-        prev = nil
-        t = 0
+        resetState()
         let tm = Timer(timeInterval: 1.0 / Self.fps, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.step() }
         }
@@ -572,13 +588,8 @@ final class VisualsEngine: ObservableObject {
         poolKey = key
         for task in netTasks { task.cancel() }      // forrige nummers hentning stoppes
         netTasks = []
-        // forrige nummers forberedte billeder smides ud (deres hukommelses-id'er kan genbruges
-        // af nye billeder, så motoren ellers kunne blive ved med at vise et gammelt billede)
-        preparedCache.removeAll()
-        srcNS = nil
-        base = nil
-        soft = nil
-        dissolveFrom = nil
+        // nyt nummer: alt nulstilles som ved første afspilning (billed-cache, ur, scener, rytme)
+        resetState()
         pool = []
         poolIdx = -1
         label = ""

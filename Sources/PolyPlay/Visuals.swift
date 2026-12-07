@@ -195,6 +195,7 @@ final class VisualsEngine: ObservableObject {
         return CIContext(options: [.cacheIntermediates: false])
     }()
     private var surfaces: [CVPixelBuffer] = []
+    private var cleanSurfaces: [CVPixelBuffer] = []
     private var bufIdx = 0
     private var frameNo = 0
     private var calmNow = false
@@ -541,20 +542,9 @@ final class VisualsEngine: ObservableObject {
             img = mix(img, warm, k * 0.7)
         }
 
-        // korn, mere på hihatten
-        let grain = CIFilter(name: "CIRandomGenerator")?.outputImage?
-            .transformed(by: CGAffineTransform(translationX: CGFloat.random(in: 0...400), y: CGFloat.random(in: 0...400)))
-            .applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(0.035 + 0.11 * Double(treb)))])
-            .cropped(to: rect)
-        if let grain { img = grain.composited(over: img) }
-
-        // jævnt, blødt lysslør (bloom) – konstant, ingen puls på bassen
-        img = img.applyingFilter("CIBloom", parameters: ["inputRadius": 12, "inputIntensity": 0.6]).cropped(to: rect)
-        img = img.applyingFilter("CIVignette", parameters: ["inputIntensity": 0.9, "inputRadius": 1.6]).cropped(to: rect)
+        // billedet UDEN korn/bloom/vignet gemmes som efterslæb – ellers lægges vignetten og
+        // lysskæret oven i sig selv billede efter billede (gav den runde, slørede lyskegle i midten)
+        let clean = img
 
         // ingen tegning, når ingen kan se det; i rolige partier kun 2 af 3 billeder (≈16 pr. sek.)
         frameNo &+= 1
@@ -577,8 +567,33 @@ final class VisualsEngine: ObservableObject {
             bufIdx = surfaces.count - 1
         }
         let pb = surfaces[bufIdx]
+        if cleanSurfaces.count < 3 {
+            var c: CVPixelBuffer?
+            CVPixelBufferCreate(nil, Int(size.width), Int(size.height), kCVPixelFormatType_32BGRA,
+                                [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary, &c)
+            guard let c else { return }
+            cleanSurfaces.append(c)
+        }
+        let cpb = cleanSurfaces[bufIdx % cleanSurfaces.count]
+        ctx.render(clean, to: cpb, bounds: rect, colorSpace: CGColorSpaceCreateDeviceRGB())
+        prev = CIImage(cvPixelBuffer: cpb)
+        img = prev!
+        // korn, mere på hihatten
+        let grain = CIFilter(name: "CIRandomGenerator")?.outputImage?
+            .transformed(by: CGAffineTransform(translationX: CGFloat.random(in: 0...400), y: CGFloat.random(in: 0...400)))
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+                "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(0.035 + 0.11 * Double(treb)))])
+            .cropped(to: rect)
+        if let grain { img = grain.composited(over: img) }
+
+        // jævnt, blødt lysslør (bloom) – konstant, ingen puls på bassen
+        img = img.applyingFilter("CIBloom", parameters: ["inputRadius": 12, "inputIntensity": 0.6]).cropped(to: rect)
+        img = img.applyingFilter("CIVignette", parameters: ["inputIntensity": 0.9, "inputRadius": 1.6]).cropped(to: rect)
+
         ctx.render(img, to: pb, bounds: rect, colorSpace: CGColorSpaceCreateDeviceRGB())
-        prev = CIImage(cvPixelBuffer: pb)
         guard let surf = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -663,7 +678,6 @@ final class VisualsEngine: ObservableObject {
                 }
                 merged.append(contentsOf: rest)
                 self.pool = merged
-                self.poolIdx = -1
                 self.motion = v.motion
                 self.motionFresh = true
             })

@@ -238,6 +238,8 @@ final class VisualsEngine: ObservableObject {
     private var panAngle = 0.0
     private var stopHold = 0.6
     private var targetBeats = 0
+    private var dipRun = 3
+    private var motionStart = 0.0
     private var dissolveLen = 3.0
 
     static func pickBeats(_ intensity: Double) -> Int {
@@ -410,7 +412,7 @@ final class VisualsEngine: ObservableObject {
             if (scene == .motion || scene == .stopmo), motionLoop >= 0, motionLoop < motion.count {
                 let loop = motion[motionLoop]
                 let clipLen = scene == .stopmo ? 4 * stopHold
-                    : Double(loop.frames.count) / loop.fps / Self.motionSpeed
+                    : (Double(loop.frames.count) / loop.fps - motionStart) / Self.motionSpeed
                 if sinceScene >= clipLen {
                     var onBeatNow = false
                     for b in map.beats where b > lastTT && b <= tt { onBeatNow = true; break }
@@ -418,7 +420,7 @@ final class VisualsEngine: ObservableObject {
                 }
             } else if scene == .diptych, !motion.isEmpty {
                 // rammerne står ikke for længe: 4 takter, skift på 1'eren
-                if beat - sceneBeat >= 16, map.isDownbeat(beat) { doCut = true }
+                if beat - sceneBeat >= 12 { doCut = true }          // 12 billeder i rammerne, så videre
                 else if sinceScene > 20 { doCut = true }
             } else {
                 // klippestil som i "Leaving": lange billeder (4-8 takter) i rolige partier,
@@ -437,7 +439,7 @@ final class VisualsEngine: ObservableObject {
             // streams / numre uden læst rytme: blødt, tidsstyret skift
             if (scene == .motion || scene == .stopmo), motionLoop >= 0, motionLoop < motion.count {
                 let loop = motion[motionLoop]
-                let len = scene == .stopmo ? 4 * stopHold : Double(loop.frames.count) / loop.fps / Self.motionSpeed
+                let len = scene == .stopmo ? 4 * stopHold : (Double(loop.frames.count) / loop.fps - motionStart) / Self.motionSpeed
                 if sinceScene >= len { doCut = true }
             } else if sinceScene > (rate < 0.4 ? 28 : 18) { doCut = true }
         }
@@ -448,13 +450,23 @@ final class VisualsEngine: ObservableObject {
         let hardCutNow = false && hardCut && driving && !videoish.contains(scene)   // altid toning – kort på toppen, lang i ro
         let preBlended = toChange != nil && !hardCutNow && (scene == .dissolve || scene == .exposure)
         if doCut {
+            let wasDip = scene == .diptych && !motion.isEmpty && motionLoop >= 0
+            let dipFrames = beat - sceneBeat
             scene = pickScene(intensity)
+            if wasDip { scene = .motion }                    // videre til fuld skærm i samme klip
             if scene == .diptych, !motion.isEmpty {
                 motionLoop = (motionLoop + 1) % motion.count
+                dipRun = Bool.random() ? 3 : 4
             }
-            if (scene == .motion || scene == .stopmo), !motion.isEmpty {
+            if wasDip, scene == .motion {
+                // fortsæt klippet i fuld skærm fra det billede, rammerne nåede til
+                let loop = motion[motionLoop % motion.count]
+                motionTime = Double(max(0, dipFrames)) / loop.fps
+                motionStart = motionTime
+            } else if (scene == .motion || scene == .stopmo), !motion.isEmpty {
                 motionLoop = (motionLoop + 1) % motion.count    // næste levende stump
                 motionTime = 0
+                motionStart = 0
                 // hvert stop motion-billede holdes et slag (0,45-0,9 s)
                 stopHold = min(0.9, max(0.45, 60 / max(60, beatMap?.bpm ?? 100)))
             }
@@ -833,12 +845,18 @@ final class VisualsEngine: ObservableObject {
         let loop = motion[motionLoop % motion.count]
         let n = loop.frames.count
         guard n >= 4 else { return nil }
+        // ét samlet forløb gennem klippet, ét billede pr. slag: den ene ramme går 3-4 billeder frem,
+        // så tager den anden over præcis hvor den første slap – ingen gentagelser
         let k = max(0, beat - sceneBeat)
-        let pairs = k / 4, rem = k % 4
-        let left = pairs * 2 + min(rem, 2)
-        let right = pairs * 2 + max(0, rem - 2)
-        let fl = min(n - 1, left * 2), fr = min(n - 1, 2 + right * 2)
-        guard let a = prepared(loop.frames[fl])?.base, let b = prepared(loop.frames[fr])?.base else { return nil }
+        let L = dipRun
+        let block = k / L
+        func frame(_ side: Int) -> Int {
+            if block % 2 == side { return min(n - 1, k) }          // aktiv ramme: billedet lige nu
+            let lastEnd = block * L - 1                              // hvor den slap sidst
+            return min(n - 1, max(0, lastEnd))
+        }
+        guard let a = prepared(loop.frames[frame(0)])?.base,
+              let b = prepared(loop.frames[frame(1)])?.base else { return nil }
         return (a, b)
     }
 

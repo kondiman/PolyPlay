@@ -183,7 +183,7 @@ final class VisualsEngine: ObservableObject {
     private var storyIdx = -1
 
     /// klassiske greb fra videoredigering
-    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion }
+    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion, merge }
 
     let size = CGSize(width: 960, height: 540)          // lettere for CPU; skaleres op i vinduet
     static let fps = 24.0
@@ -329,6 +329,8 @@ final class VisualsEngine: ObservableObject {
         if let map = beatMap, player.current?.url == beatURL {
             onBeat = false
             let tt = player.meter.position
+            // nyt nummer eller spol tilbage: forrige afspilningstid gælder ikke længere
+            if tt < lastTT - 0.5 || tt > lastTT + 5 { lastTT = tt }
             if let i = map.beatIndex(at: tt) {
                 if i != beat {
                     if abs(i - beat) > 8 { sceneBeat = i }   // spolet: start forfra
@@ -363,6 +365,8 @@ final class VisualsEngine: ObservableObject {
         calmNow = intensity < 0.4
         if let map = beatMap, player.current?.url == beatURL {
             let tt = player.meter.position
+            // nyt nummer eller spol tilbage: forrige afspilningstid gælder ikke længere
+            if tt < lastTT - 0.5 || tt > lastTT + 5 { lastTT = tt }
             // aldrig før 4 takter; derefter klip PÅ et stortromme-anslag
             let minBars: Double = intensity > 0.72 ? 4 : 8
             // videoklip: når det er spillet én gang, skiftes der på næste slag
@@ -426,7 +430,8 @@ final class VisualsEngine: ObservableObject {
         case .exposure: img = exposure(img, otherImg)
         case .mono: img = mono(img, hit: hit)
         case .duotone: img = duotone(img, hit: hit, dark: dark)
-        case .diptych: img = merge(img, otherImg)            // to billeder glider langsomt ind over hinanden
+        case .diptych: img = diptych(img, otherImg, swap: (beat / 4) % 2 == 1)
+        case .merge: img = merge(img, otherImg)              // to billeder glider langsomt ind over hinanden
         case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
         case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
         case .motion: break                                    // den levende stump kører allerede i base
@@ -542,6 +547,13 @@ final class VisualsEngine: ObservableObject {
         poolKey = key
         for task in netTasks { task.cancel() }      // forrige nummers hentning stoppes
         netTasks = []
+        // forrige nummers forberedte billeder smides ud (deres hukommelses-id'er kan genbruges
+        // af nye billeder, så motoren ellers kunne blive ved med at vise et gammelt billede)
+        preparedCache.removeAll()
+        srcNS = nil
+        base = nil
+        soft = nil
+        dissolveFrom = nil
         pool = []
         poolIdx = -1
         label = ""
@@ -612,6 +624,7 @@ final class VisualsEngine: ObservableObject {
         guard url != beatURL else { return }
         beatURL = url
         beatMap = nil
+        lastTT = 0
         guard let url else { return }
         Task { [weak self] in
             let m = await BeatAnalyzer.shared.map(for: url)
@@ -626,9 +639,9 @@ final class VisualsEngine: ObservableObject {
         // en levende stump fra den officielle video (.motion) vægtes ind, når der er nogen.
         var pool: [Scene]
         switch intensity {
-        case ..<0.4: pool = [.dissolve, .dissolve, .exposure, .duotone, .dissolve]
-        case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail]
-        default:     pool = [.dissolve, .exposure, .diptych, .detail, .duotone]
+        case ..<0.4: pool = [.dissolve, .dissolve, .exposure, .duotone, .merge, .merge]
+        case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail, .merge]
+        default:     pool = [.dissolve, .exposure, .diptych, .detail, .duotone, .merge]
         }
         if !motion.isEmpty { pool += [.motion, .motion, .motion] }      // snert af bevægelse, med jævne mellemrum
         if motionFresh, !motion.isEmpty { motionFresh = false; return .motion }   // vis bevægelsen hurtigt, når den kommer

@@ -534,7 +534,7 @@ final class VisualsEngine: ObservableObject {
         }
 
         // blødt lysslør ved sceneskift (ingen hårdt flash – en varm, drømmende overgang)
-        if flash > 0.01 {
+        if false, flash > 0.01 {               // slået fra: billederne brænder bare langsomt ud i hinanden
             let k = CGFloat(pow(flash, 2))
             let bl = img.clampedToExtent().applyingGaussianBlur(sigma: Double(6 + 22 * k)).cropped(to: rect)
             let warm = bl.applyingFilter("CIColorControls", parameters: ["inputBrightness": 0.1 * Double(k)])

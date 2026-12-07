@@ -77,8 +77,6 @@ actor ArtistImages {
             if i < albumImgs.count { imgs.append(albumImgs[i]) }
         }
         // kunstnerens bredere univers (koncertfotos, kunstnerside, pressefoto) – hentes kun her, på klik
-        let universe = await images(for: artist, title: title, year: year)
-        imgs.append(contentsOf: universe)
         let w = TrackWorld(images: imgs, story: story, motion: [])
         worlds[key] = w
         return w

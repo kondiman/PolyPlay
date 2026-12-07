@@ -198,6 +198,7 @@ final class VisualsEngine: ObservableObject {
     private var targetBars: Double = 0
     private var motionFX = 0
     private var collageLoop = 0
+    static let motionSpeed = 0.45
     private var collageVideo = false
     private var cutsSinceVideo = 0
     private var recent: [Int] = []
@@ -254,10 +255,17 @@ final class VisualsEngine: ObservableObject {
 
         // motion-scene: spil en kort levende stump fra den officielle video (bevægelse)
         if scene == .motion, motionLoop >= 0, motionLoop < motion.count {
+            // slowmotion: klippet køres ved ~45 % hastighed, og der tones blødt mellem
+            // billederne – genkendeligt som videoen, men drømmende og abstrakt
             let loop = motion[motionLoop]
-            motionTime += 1.0 / 30.0
-            let fi = Int(motionTime * loop.fps) % max(1, loop.frames.count)
+            motionTime += Self.motionSpeed / 30.0
+            let n = max(1, loop.frames.count)
+            let pos = min(motionTime * loop.fps, Double(n - 1))
+            let fi = Int(pos), fj = min(fi + 1, n - 1)
             prepareSource(loop.frames[fi], cache: false)
+            if fj != fi, let b = base, let nb = prepared(loop.frames[fj], cache: false) {
+                base = mix(b, nb.base, CGFloat(pos - Double(fi)))
+            }
         } else {
             prepareSource(chosen)
         }
@@ -345,13 +353,16 @@ final class VisualsEngine: ObservableObject {
             // klip ALTID på en 1'er i takten. Længden varierer fra klip til klip
             // (4, 8 eller 16 takter), kortere i energiske partier, længere i rolige.
             if targetBars == 0 {
-                let choices: [Double] = driving ? [4, 4, 8, 8, 16] : [8, 16, 16]
+                let choices: [Double] = driving ? [4, 4, 4, 8] : [4, 8, 8]
                 targetBars = choices.randomElement() ?? 8
+                // aldrig længere end ~10-20 s på samme billede, uanset tempo
+                let maxSec = driving ? 10.0 : 20.0
+                while targetBars > 2, targetBars * barSec > maxSec { targetBars /= 2 }
             }
             // videostumper spilles kun én gang (ikke i loop): skift på næste 1'er derefter
             let videoOn = scene == .motion || (scene == .collage && collageVideo)
             let clipLen = motion.isEmpty ? 0 : Double(motion[max(0, motionLoop) % motion.count].frames.count)
-                / motion[max(0, motionLoop) % motion.count].fps
+                / motion[max(0, motionLoop) % motion.count].fps / Self.motionSpeed
             let reached = videoOn ? sinceScene >= max(clipLen, 2 * barSec) - 0.25 * barSec
                                   : sinceScene >= targetBars * barSec - 0.25 * barSec
             if reached {
@@ -359,12 +370,12 @@ final class VisualsEngine: ObservableObject {
                 for (i, b) in map.beats.enumerated() where b > lastTT && b <= tt && map.isDownbeat(i) {
                     onOne = true; break
                 }
-                if onOne || sinceScene > (targetBars + 2) * barSec { doCut = true; targetBars = 0 }
+                if onOne || sinceScene > targetBars * barSec + 2.5 { doCut = true; targetBars = 0 }
             }
             lastTT = tt
         } else {
             // streams / numre uden læst rytme: blødt, tidsstyret skift
-            if sinceScene > (rate < 0.4 ? 28 : 18) { doCut = true }
+            if sinceScene > (rate < 0.4 ? 16 : 10) { doCut = true }
         }
 
         // hårdt klip kun i energiske sektioner; ellers altid blød crossfade
@@ -544,8 +555,16 @@ final class VisualsEngine: ObservableObject {
             rest.shuffle(using: &rng)
             // kun en del af de fælles billeder pr. nummer, så albummet ikke gentager sig
             let keep = max(6, rest.count * 3 / 5)
-            self.pool = own + rest.prefix(keep)
+            self.pool += own + rest.prefix(keep)
             self.story = w.story
+        }
+        // kunstnerens univers (koncertfotos, pressefoto, udgivelser) hentes parallelt
+        // og flettes ind så snart det er klar – så der hurtigt er noget at skifte til
+        Task { [weak self] in
+            var u = await ArtistImages.shared.images(for: artist, title: title, year: year)
+            guard let self, self.poolKey == key else { return }
+            u.shuffle()
+            self.pool += u.prefix(max(8, u.count * 3 / 4))
         }
         // videoen hentes for sig og flettes ind, når den er klar
         if !title.isEmpty {
@@ -588,7 +607,6 @@ final class VisualsEngine: ObservableObject {
         case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail, .mono, .glitch]
         default:     pool = [.exposure, .diptych, .detail, .duotone, .mono, .glitch, .glitch]
         }
-        pool += [.collage]                                           // grafik + fotos (af og til video) i ét
         // video er kun et lille krydderi: højst hvert 5. skift
         if !motion.isEmpty, cutsSinceVideo >= 4 { pool += [.motion] }
         if scene == .motion { pool.removeAll { $0 == .motion } }   // aldrig to videostumper i træk

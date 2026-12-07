@@ -183,7 +183,7 @@ final class VisualsEngine: ObservableObject {
     private var storyIdx = -1
 
     /// klassiske greb fra videoredigering
-    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion, merge }
+    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion, merge, stopmo }
 
     let size = CGSize(width: 960, height: 540)          // lettere for CPU; skaleres op i vinduet
     static let fps = 24.0
@@ -236,6 +236,7 @@ final class VisualsEngine: ObservableObject {
     private var flash: Double = 0
     private var zoomIn = true
     private var panAngle = 0.0
+    private var stopHold = 0.6
     private var diptychSwap = false
     private var dipFrom: CIImage?
     private var dipTo: CIImage?
@@ -295,6 +296,14 @@ final class VisualsEngine: ObservableObject {
             if fj != fi, let b = base, let nb = prepared(loop.frames[fj]) {
                 base = mix(b, nb.base, CGFloat(pos - Double(fi)))
             }
+        } else if scene == .stopmo, motionLoop >= 0, motionLoop < motion.count {
+            // stop motion i slow: 4 billeder tæt på hinanden fra klippet, hvert holdt stille
+            // i ca. et halvt sekund – hårde skift, ingen toning
+            let loop = motion[motionLoop]
+            let n = loop.frames.count
+            let picks = [0, n / 4, n / 2, (3 * n) / 4].map { min(n - 1, $0) }
+            let k = min(picks.count - 1, Int((t - sceneStart) / stopHold))
+            prepareSource(loop.frames[picks[k]])
         } else {
             prepareSource(chosen)
         }
@@ -375,9 +384,10 @@ final class VisualsEngine: ObservableObject {
             // aldrig før 4 takter; derefter klip PÅ et stortromme-anslag
             let minBars: Double = intensity > 0.72 ? 4 : 8
             // videoklip: når det er spillet én gang, skiftes der på næste slag
-            if scene == .motion, motionLoop >= 0, motionLoop < motion.count {
+            if (scene == .motion || scene == .stopmo), motionLoop >= 0, motionLoop < motion.count {
                 let loop = motion[motionLoop]
-                let clipLen = Double(loop.frames.count) / loop.fps / Self.motionSpeed
+                let clipLen = scene == .stopmo ? 4 * stopHold
+                    : Double(loop.frames.count) / loop.fps / Self.motionSpeed
                 if sinceScene >= clipLen {
                     var onBeatNow = false
                     for b in map.beats where b > lastTT && b <= tt { onBeatNow = true; break }
@@ -395,9 +405,10 @@ final class VisualsEngine: ObservableObject {
             lastTT = tt
         } else {
             // streams / numre uden læst rytme: blødt, tidsstyret skift
-            if scene == .motion, motionLoop >= 0, motionLoop < motion.count {
+            if (scene == .motion || scene == .stopmo), motionLoop >= 0, motionLoop < motion.count {
                 let loop = motion[motionLoop]
-                if sinceScene >= Double(loop.frames.count) / loop.fps / Self.motionSpeed { doCut = true }
+                let len = scene == .stopmo ? 4 * stopHold : Double(loop.frames.count) / loop.fps / Self.motionSpeed
+                if sinceScene >= len { doCut = true }
             } else if sinceScene > (rate < 0.4 ? 28 : 18) { doCut = true }
         }
 
@@ -406,9 +417,11 @@ final class VisualsEngine: ObservableObject {
         let preBlended = toChange != nil && !hardCutNow && (scene == .dissolve || scene == .exposure)
         if doCut {
             scene = pickScene(intensity)
-            if scene == .motion, !motion.isEmpty {
+            if (scene == .motion || scene == .stopmo), !motion.isEmpty {
                 motionLoop = (motionLoop + 1) % motion.count    // næste levende stump
                 motionTime = 0
+                // hvert stop motion-billede holdes et slag (0,45-0,9 s)
+                stopHold = min(0.9, max(0.45, 60 / max(60, beatMap?.bpm ?? 100)))
             }
             sceneStart = t
             sceneBeat = beat
@@ -444,7 +457,7 @@ final class VisualsEngine: ObservableObject {
         case .merge: img = merge(img, otherImg)              // to billeder glider langsomt ind over hinanden
         case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
         case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
-        case .motion: break                                    // den levende stump kører allerede i base
+        case .motion, .stopmo: break                           // videobillederne ligger allerede i base
         }
 
         // (ingen puls på slaget – bevægelsen holdes flydende og kontinuerlig)
@@ -649,11 +662,11 @@ final class VisualsEngine: ObservableObject {
         // en levende stump fra den officielle video (.motion) vægtes ind, når der er nogen.
         var pool: [Scene]
         switch intensity {
-        case ..<0.4: pool = [.dissolve, .dissolve, .exposure, .duotone, .merge, .merge]
+        case ..<0.4: pool = [.dissolve, .dissolve, .exposure, .duotone, .merge, .merge, .diptych, .diptych]
         case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail, .merge]
         default:     pool = [.dissolve, .exposure, .diptych, .detail, .duotone, .merge]
         }
-        if !motion.isEmpty { pool += [.motion, .motion, .motion] }      // snert af bevægelse, med jævne mellemrum
+        if !motion.isEmpty { pool += [.motion, .motion, .stopmo, .stopmo] }      // snert af bevægelse, med jævne mellemrum
         if motionFresh, !motion.isEmpty { motionFresh = false; return .motion }   // vis bevægelsen hurtigt, når den kommer
         var next = pool.randomElement() ?? .dissolve
         if next == scene { next = pool.randomElement() ?? .dissolve }

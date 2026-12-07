@@ -6,7 +6,7 @@ struct HLine: View {
     var body: some View {
         VStack(spacing: 0) {
             Rectangle().fill(Theme.line).frame(height: 1)
-            Rectangle().fill(Color.white).frame(height: 1)
+            Rectangle().fill(Theme.lineHi).frame(height: 1)
         }
     }
 }
@@ -15,7 +15,7 @@ struct VLine: View {
     var body: some View {
         HStack(spacing: 0) {
             Rectangle().fill(Theme.line).frame(width: 1)
-            Rectangle().fill(Color.white).frame(width: 1)
+            Rectangle().fill(Theme.lineHi).frame(width: 1)
         }
     }
 }
@@ -35,9 +35,14 @@ struct Vents: View {
                         ctx.fill(Path(ellipseIn: CGRect(x: x + dx - rad, y: y + dy - rad, width: rad * 2, height: rad * 2)),
                                  with: .color(color))
                     }
-                    dot(0, 0.8, 2.1, .white)
-                    dot(0, 0, 2.1, Color(hex: 0x454745))
-                    dot(0, -0.35, 1.5, Color(hex: 0x232423))
+                    if Skin.isNAD {
+                        dot(0, 0.6, 1.8, Color(hex: 0x56585b))     // mørkt perforeret gitter
+                        dot(0, 0, 1.8, Color(hex: 0x161718))
+                    } else {
+                        dot(0, 0.8, 2.1, .white)
+                        dot(0, 0, 2.1, Color(hex: 0x454745))
+                        dot(0, -0.35, 1.5, Color(hex: 0x232423))
+                    }
                 }
             }
         }

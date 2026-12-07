@@ -10,14 +10,24 @@ extension Color {
     }
 }
 
+/// hvilket "apparat" appen er klædt som: nad er mørk front med lyse tekster
+enum Skin {
+    static var isNAD: Bool { UserDefaults.standard.string(forKey: "displayStyle") == "nad" }
+}
+
 enum Theme {
-    static let text = Color(hex: 0x222321)
-    static let secondary = Color(hex: 0x4d4f4c)
-    static let line = Color(hex: 0xb9bbb8)
+    static var text: Color { Skin.isNAD ? Color(hex: 0xe6e6e3) : Color(hex: 0x222321) }
+    static var secondary: Color { Skin.isNAD ? Color(hex: 0xa9aaa7) : Color(hex: 0x4d4f4c) }
+    static var line: Color { Skin.isNAD ? Color(hex: 0x252628) : Color(hex: 0xb9bbb8) }
+    /// lyskanten under/til højre for linjer
+    static var lineHi: Color { Skin.isNAD ? Color(hex: 0x55575a) : .white }
     static let indicator = Color(hex: 0xfbfbf8)
 
-    static let front = LinearGradient(colors: [Color(hex: 0xecedec), Color(hex: 0xdbdcda)],
-                                      startPoint: .top, endPoint: .bottom)
+    static var front: LinearGradient {
+        Skin.isNAD
+            ? LinearGradient(colors: [Color(hex: 0x3f4042), Color(hex: 0x353638)], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [Color(hex: 0xecedec), Color(hex: 0xdbdcda)], startPoint: .top, endPoint: .bottom)
+    }
     static let knobSide = LinearGradient(stops: [.init(color: Color(hex: 0x8a8c8c), location: 0),
                                                  .init(color: Color(hex: 0x4a4b4c), location: 0.55),
                                                  .init(color: Color(hex: 0x232425), location: 1)],

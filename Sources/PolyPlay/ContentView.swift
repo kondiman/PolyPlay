@@ -33,7 +33,9 @@ struct ContentView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 14) {
                         SectionTitle(text: "player")
-                        if displayStyle == DisplayStyle.mpc.rawValue {
+                        if displayStyle == DisplayStyle.nad.rawValue {
+                            NADDisplayView(meter: player.meter, power: PowerController.shared)
+                        } else if displayStyle == DisplayStyle.mpc.rawValue {
                             MPCDisplayView(meter: player.meter)
                         } else {
                             ClassicDisplayView(meter: player.meter)
@@ -51,7 +53,11 @@ struct ContentView: View {
             // venstre: tangenter + bibliotek · højre: favoritstreams hele vejen ned
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    controls
+                    if displayStyle == DisplayStyle.nad.rawValue && !video.isActive {
+                        NADControls(browser: browser, power: PowerController.shared)
+                    } else {
+                        controls
+                    }
                     if !video.isActive {
                         HLine().padding(.top, 24)
                         LibraryPane(browser: browser)
@@ -74,6 +80,7 @@ struct ContentView: View {
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.front.ignoresSafeArea())
+        .id(displayStyle)                      // nyt "apparat": alt tegnes om med de nye farver
         .foregroundColor(Theme.text)
         // visuals overtager vinduet (efter 2 min uden aktivitet, eller klik på coveret)
         .overlay(
@@ -114,19 +121,26 @@ struct ContentView: View {
         HStack(alignment: .center, spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("poly play").font(Theme.font(28, .medium)).fixedSize()
-                Text("music player").font(Theme.font(12)).foregroundColor(Theme.secondary).fixedSize()
+                Text("music player").font(Theme.font(12))
+                    .foregroundColor(Skin.isNAD ? Color(hex: 0xd8392e) : Theme.secondary).fixedSize()
             }
             .frame(width: 240, alignment: .leading)
             Vents()
             Spacer(minLength: 16)
-            HStack(spacing: 4) {
-                Knob(value: $player.volume, radius: 20, label: "volume", bigScale: false)
-                    .frame(width: 92, height: 56)
-                Text("volume").font(Theme.font(11)).foregroundColor(Theme.text).fixedSize()
+            if Skin.isNAD {
+                Text("volume").font(Theme.font(11)).foregroundColor(Theme.secondary).fixedSize()
+                    .padding(.trailing, 10)
+                NADVolumeKnob(value: $player.volume)
+            } else {
+                HStack(spacing: 4) {
+                    Knob(value: $player.volume, radius: 20, label: "volume", bigScale: false)
+                        .frame(width: 92, height: 56)
+                    Text("volume").font(Theme.font(11)).foregroundColor(Theme.text).fixedSize()
+                }
+                Spacer(minLength: 16)
+                Lamp(on: player.state == .playing || video.isPlaying)
+                Text("on").font(Theme.font(11, .medium)).padding(.leading, 10).fixedSize()
             }
-            Spacer(minLength: 16)
-            Lamp(on: player.state == .playing || video.isPlaying)
-            Text("on").font(Theme.font(11, .medium)).padding(.leading, 10).fixedSize()
         }
     }
 
@@ -247,7 +261,7 @@ struct ContrastKnob: View {
 // MARK: - display: DisplayClassic.swift (classic) og LCD.swift (mpc)
 
 enum DisplayStyle: String {
-    case classic, mpc
+    case classic, mpc, nad
 }
 
 // MARK: - bibliotek
@@ -423,15 +437,20 @@ struct Marker: View {
     var on: Bool
     var selected: Bool = false
     var body: some View {
-        ZStack {
-            if on {
-                Circle().fill(Theme.greenTop)
-                Circle().stroke(Color(hex: 0x43553a), lineWidth: 0.6)
-            } else if selected {
-                Circle().fill(Color(hex: 0x8a8c8c))
+        if Skin.isNAD {
+            // nad: lille firkantet lysdiode
+            NADLed(on: on).frame(width: 9, height: 5)
+        } else {
+            ZStack {
+                if on {
+                    Circle().fill(Theme.greenTop)
+                    Circle().stroke(Color(hex: 0x43553a), lineWidth: 0.6)
+                } else if selected {
+                    Circle().fill(Color(hex: 0x8a8c8c))
+                }
             }
+            .frame(width: 6.4, height: 6.4)
         }
-        .frame(width: 6.4, height: 6.4)
     }
 }
 
@@ -473,7 +492,7 @@ struct StreamsPane: View {
                     ForEach(streams.items) { s in
                         let on = player.currentStream?.id == s.id && player.state == .playing
                         HStack(alignment: .center, spacing: 10) {
-                            SquareKey(on: on, size: 22)
+                            if Skin.isNAD { NADStreamKey(on: on) } else { SquareKey(on: on, size: 22) }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.name.lowercased()).font(Theme.font(12)).lineLimit(1)
                                 Text(shortURL(s.url))
@@ -522,7 +541,7 @@ struct StreamsPane: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 3).fill(Color(hex: 0xf4f5f3)))
+            .background(RoundedRectangle(cornerRadius: Skin.isNAD ? 13 : 3).fill(Skin.isNAD ? Color(hex: 0x1c1d1e) : Color(hex: 0xf4f5f3)))
             .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.line, lineWidth: 1))
             .padding(.top, 8)
         }

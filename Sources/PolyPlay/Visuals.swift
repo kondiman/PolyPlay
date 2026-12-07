@@ -171,7 +171,7 @@ final class VisualsEngine: ObservableObject {
     private var storyIdx = -1
 
     /// klassiske greb fra videoredigering
-    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion }
+    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion, collage }
 
     let size = CGSize(width: 1280, height: 720)
     private var rect: CGRect { CGRect(origin: .zero, size: size) }
@@ -197,6 +197,7 @@ final class VisualsEngine: ObservableObject {
     private var motionFresh = false
     private var targetBars: Double = 0
     private var motionFX = 0
+    private var collageLoop = 0
     private var recent: [Int] = []
     private var preparedCache: [ObjectIdentifier: (base: CIImage, soft: CIImage)] = [:]
 
@@ -260,6 +261,18 @@ final class VisualsEngine: ObservableObject {
         }
         guard let base, let soft else { return }
         let otherImg = prepared(other)?.base ?? base
+        // collage: en levende videostump (eller et andet foto) vist gennem grafiske former
+        var clipImg: CIImage? = nil
+        if scene == .collage {
+            if !motion.isEmpty {
+                let loop = motion[collageLoop % motion.count]
+                motionTime += 1.0 / 30.0
+                let fi = Int(motionTime * loop.fps) % max(1, loop.frames.count)
+                clipImg = prepared(loop.frames[fi], cache: false)?.base
+            } else {
+                clipImg = otherImg
+            }
+        }
 
         // --- lyd -> tal
         let s = player.meter.spectrum
@@ -359,6 +372,13 @@ final class VisualsEngine: ObservableObject {
                 motionFX = Int.random(in: 0..<4)
                 motionTime = 0
             }
+            if scene == .collage {
+                var n = motion.isEmpty ? 0 : Int.random(in: 0..<motion.count)
+                if motion.count > 1, n == motionLoop { n = (n + 1) % motion.count }   // ikke samme stump som lige før
+                collageLoop = n
+                motionLoop = n
+                motionTime = 0
+            }
             sceneStart = t
             sceneBeat = beat
             flash = hardCutNow ? 0.3 : 0.6
@@ -393,6 +413,8 @@ final class VisualsEngine: ObservableObject {
         case .diptych: img = diptych(img, otherImg, swap: (beat / 4) % 2 == 1)
         case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
         case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
+        case .collage:
+            if let c = clipImg { img = collage(img, drift(c, c), seed: beat / 2, hit: hit) }
         case .motion:                                          // den levende stump kører i base – med en behandling ovenpå
             switch motionFX {
             case 1: img = mono(img, hit: hit)
@@ -563,7 +585,8 @@ final class VisualsEngine: ObservableObject {
         case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail, .mono, .glitch]
         default:     pool = [.exposure, .diptych, .detail, .duotone, .mono, .glitch, .glitch]
         }
-        if !motion.isEmpty { pool += [.motion, .motion, .motion] }      // snert af bevægelse, med jævne mellemrum
+        pool += [.collage, .collage]                                  // grafik + foto + video i ét
+        if !motion.isEmpty { pool += [.motion, .motion, .collage] }      // snert af bevægelse, med jævne mellemrum
         if motionFresh, !motion.isEmpty, scene != .motion { motionFresh = false; return .motion }   // vis bevægelsen hurtigt, når den kommer
         if scene == .motion { pool.removeAll { $0 == .motion } }   // aldrig to videostumper i træk
         var next = pool.randomElement() ?? .dissolve
@@ -744,6 +767,54 @@ final class VisualsEngine: ObservableObject {
     }
 
     /// a + (b - a) * k
+    /// grafiske former (bånd, vinduer, striber) som masker: foto i bunden, video/andet foto
+    /// i formerne, tynde lyse linjer langs kanterne. Formerne skifter med takten (seed).
+    private func collage(_ photo: CIImage, _ clip: CIImage, seed: Int, hit: Double) -> CIImage {
+        var r = SeededRandom(seed: UInt64(seed * 53 + 19))
+        let W = rect.width, H = rect.height
+        var shapes: [CGRect] = []
+        switch r.next(4) {
+        case 0:   // lodrette bånd
+            for _ in 0..<(2 + r.next(4)) {
+                let w = W * CGFloat(4 + r.next(18)) / 100
+                shapes.append(CGRect(x: CGFloat(r.next(Int(W))) - w / 2, y: 0, width: w, height: H))
+            }
+        case 1:   // vandrette bånd
+            for _ in 0..<(2 + r.next(4)) {
+                let h = H * CGFloat(3 + r.next(14)) / 100
+                shapes.append(CGRect(x: 0, y: CGFloat(r.next(Int(H))), width: W, height: h))
+            }
+        case 2:   // ét stort skævt vindue
+            let w = W * CGFloat(35 + r.next(30)) / 100, h = H * CGFloat(35 + r.next(35)) / 100
+            shapes.append(CGRect(x: CGFloat(r.next(Int(W - w))), y: CGFloat(r.next(Int(H - h))), width: w, height: h))
+        default:  // gitter af blokke
+            let cols = 3 + r.next(4), rows = 2 + r.next(3)
+            for i in 0..<cols { for j in 0..<rows where r.next(3) == 0 {
+                shapes.append(CGRect(x: W * CGFloat(i) / CGFloat(cols), y: H * CGFloat(j) / CGFloat(rows),
+                                     width: W / CGFloat(cols), height: H / CGFloat(rows)))
+            } }
+            if shapes.isEmpty { shapes.append(CGRect(x: W * 0.3, y: H * 0.25, width: W * 0.4, height: H * 0.5)) }
+        }
+        let white = CIImage(color: .white), clear = CIImage(color: .black)
+        var mask = clear.cropped(to: rect)
+        var lines = CIImage(color: .clear).cropped(to: rect)
+        let lw: CGFloat = 2
+        for sh in shapes {
+            mask = white.cropped(to: sh).composited(over: mask)
+            for e in [CGRect(x: sh.minX, y: sh.minY, width: sh.width, height: lw),
+                      CGRect(x: sh.minX, y: sh.maxY - lw, width: sh.width, height: lw),
+                      CGRect(x: sh.minX, y: sh.minY, width: lw, height: sh.height),
+                      CGRect(x: sh.maxX - lw, y: sh.minY, width: lw, height: sh.height)] {
+                lines = CIImage(color: CIColor(red: 1, green: 0.96, blue: 0.9, alpha: 0.55)).cropped(to: e.intersection(rect)).composited(over: lines)
+            }
+        }
+        // videoen i formerne får sin egen behandling: kontrast-mono eller RGB-split på slaget
+        let inside = seed % 2 == 0 ? mono(clip, hit: hit) : rgbSplit(clip, hit: hit)
+        let bg = photo.applyingFilter("CIColorControls", parameters: ["inputBrightness": -0.12])
+        let comp = inside.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: bg, kCIInputMaskImageKey: mask])
+        return lines.composited(over: comp).cropped(to: rect)
+    }
+
     private func mix(_ a: CIImage, _ b: CIImage, _ k: CGFloat) -> CIImage {
         let kk = max(0, min(1, k))
         let faded = b.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: kk)])

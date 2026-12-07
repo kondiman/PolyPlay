@@ -847,14 +847,19 @@ final class VisualsEngine: ObservableObject {
     /// ude af kontekst: et lille, tilfældigt udsnit forstørret op over hele skærmen; nyt udsnit på hvert slag
     private func detail(_ b: CIImage, seed: Int) -> CIImage {
         var r = SeededRandom(seed: UInt64(seed * 17 + 3))
-        let z = CGFloat(1.3 + Double(r.next(6)) / 10)           // 1,3–1,8 gange – ingen ekstreme zoom
-        let cx = CGFloat(r.next(Int(size.width))), cy = CGFloat(r.next(Int(size.height)))
-        // skævt snit: let drejet, af og til hårdt
-        let ang = (CGFloat(r.next(200)) / 100 - 1) * (r.next(4) == 0 ? 0.35 : 0.12)
-        let tr = CGAffineTransform(translationX: size.width / 2, y: size.height / 2).rotated(by: ang).scaledBy(x: z, y: z)
+        let z = CGFloat(1.3 + Double(r.next(6)) / 10)           // 1,3–1,8 gange
+        // let drejet (højst ca. 4°) – og udsnittet holdes altid inden for billedet, så kanten aldrig ses
+        let ang = (CGFloat(r.next(200)) / 100 - 1) * 0.07
+        let W = size.width, H = size.height
+        let hw = (W / 2 * abs(cos(ang)) + H / 2 * abs(sin(ang))) / z
+        let hh = (W / 2 * abs(sin(ang)) + H / 2 * abs(cos(ang))) / z
+        let src = CGRect(x: -W * 0.05, y: -H * 0.05, width: W * 1.1, height: H * 1.1)   // billedet fylder ~112 %
+        let cx = hw >= src.width / 2 ? W / 2 : src.minX + hw + CGFloat(r.next(1000)) / 1000 * (src.width - 2 * hw)
+        let cy = hh >= src.height / 2 ? H / 2 : src.minY + hh + CGFloat(r.next(1000)) / 1000 * (src.height - 2 * hh)
+        let tr = CGAffineTransform(translationX: W / 2, y: H / 2).rotated(by: ang).scaledBy(x: z, y: z)
             .translatedBy(x: -cx, y: -cy)
         return b.transformed(by: tr)
-            .applyingFilter("CIColorControls", parameters: ["inputContrast": 1.25]).cropped(to: rect)
+            .applyingFilter("CIColorControls", parameters: ["inputContrast": 1.15]).cropped(to: rect)
     }
 
     /// hårde sorte (af og til hvide) bjælker skåret gennem billedet

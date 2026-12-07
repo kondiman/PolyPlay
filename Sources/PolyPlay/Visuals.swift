@@ -237,6 +237,8 @@ final class VisualsEngine: ObservableObject {
     private var zoomIn = true
     private var panAngle = 0.0
     private var dipSwap = false
+    private var cutCount = 0
+    private var coverAgain = false
     private var dipRun = 3
     private var dipClip = 0
 
@@ -284,6 +286,7 @@ final class VisualsEngine: ObservableObject {
         lastTT = 0; kickCount = 0; flash = 0
         motionLoop = -1; motionTime = 0
         poolIdx = -1
+        cutCount = 0; coverAgain = false
     }
 
     func start(player: Player) {
@@ -315,7 +318,7 @@ final class VisualsEngine: ObservableObject {
         t += 1.0 / Self.fps
         loadPool(player)
         let chosen = (poolIdx >= 0 && poolIdx < pool.count) ? pool[poolIdx].image : player.artwork
-        let nextIdx = pool.isEmpty ? -1 : (poolIdx + 1 >= pool.count ? -1 : poolIdx + 1)
+        let nextIdx = pool.isEmpty ? -1 : (poolIdx + 1) % pool.count     // coveret ikke som "andet billede"
         let other = nextIdx >= 0 ? pool[nextIdx].image : player.artwork
 
         // motion-scene: spil en kort levende stump fra den officielle video (bevægelse)
@@ -438,7 +441,7 @@ final class VisualsEngine: ObservableObject {
         }
 
         // hårdt klip kun i energiske sektioner; ellers altid blød crossfade
-        let hardCutNow = hardCut && driving
+        let hardCutNow = false && hardCut && driving    // ingen hårde klip – alt toner langsomt ind
         let preBlended = toChange != nil && !hardCutNow && (scene == .dissolve || scene == .exposure)
         if doCut {
             scene = pickScene(intensity)
@@ -460,7 +463,14 @@ final class VisualsEngine: ObservableObject {
                 dissolveFrom = (hardCutNow || preBlended) ? nil : prev
                 dissolveStart = t
                 // videobilleder vises i rækkefølge, så ikoniske klip (robotterne, bilen) læses som videoen
-                poolIdx = poolIdx + 1 >= pool.count ? -1 : poolIdx + 1
+                // coveret: først (ved start) og kun én gang senere; ellers rundt i billederne
+                cutCount += 1
+                if !coverAgain, cutCount >= max(6, pool.count / 2) {
+                    coverAgain = true
+                    poolIdx = -1
+                } else {
+                    poolIdx = pool.isEmpty ? -1 : (poolIdx + 1) % pool.count
+                }
                 label = poolIdx >= 0 ? pool[poolIdx].label : ""
             }
         }
@@ -815,7 +825,7 @@ final class VisualsEngine: ObservableObject {
     /// ude af kontekst: et lille, tilfældigt udsnit forstørret op over hele skærmen; nyt udsnit på hvert slag
     private func detail(_ b: CIImage, seed: Int) -> CIImage {
         var r = SeededRandom(seed: UInt64(seed * 17 + 3))
-        let z = CGFloat(2.6 + Double(r.next(30)) / 10)          // 2,6–5,5 gange
+        let z = CGFloat(1.3 + Double(r.next(6)) / 10)           // 1,3–1,8 gange – ingen ekstreme zoom
         let cx = CGFloat(r.next(Int(size.width))), cy = CGFloat(r.next(Int(size.height)))
         // skævt snit: let drejet, af og til hårdt
         let ang = (CGFloat(r.next(200)) / 100 - 1) * (r.next(4) == 0 ? 0.35 : 0.12)

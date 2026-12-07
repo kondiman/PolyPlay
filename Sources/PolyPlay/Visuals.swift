@@ -198,6 +198,8 @@ final class VisualsEngine: ObservableObject {
     private var targetBars: Double = 0
     private var motionFX = 0
     private var collageLoop = 0
+    private var collageVideo = false
+    private var cutsSinceVideo = 0
     private var recent: [Int] = []
     private var preparedCache: [ObjectIdentifier: (base: CIImage, soft: CIImage)] = [:]
 
@@ -264,7 +266,7 @@ final class VisualsEngine: ObservableObject {
         // collage: en levende videostump (eller et andet foto) vist gennem grafiske former
         var clipImg: CIImage? = nil
         if scene == .collage {
-            if !motion.isEmpty {
+            if collageVideo, !motion.isEmpty {
                 let loop = motion[collageLoop % motion.count]
                 motionTime += 1.0 / 30.0
                 let fi = Int(motionTime * loop.fps) % max(1, loop.frames.count)
@@ -346,7 +348,13 @@ final class VisualsEngine: ObservableObject {
                 let choices: [Double] = driving ? [4, 4, 8, 8, 16] : [8, 16, 16]
                 targetBars = choices.randomElement() ?? 8
             }
-            if sinceScene >= targetBars * barSec - 0.25 * barSec {
+            // videostumper spilles kun én gang (ikke i loop): skift på næste 1'er derefter
+            let videoOn = scene == .motion || (scene == .collage && collageVideo)
+            let clipLen = motion.isEmpty ? 0 : Double(motion[max(0, motionLoop) % motion.count].frames.count)
+                / motion[max(0, motionLoop) % motion.count].fps
+            let reached = videoOn ? sinceScene >= max(clipLen, 2 * barSec) - 0.25 * barSec
+                                  : sinceScene >= targetBars * barSec - 0.25 * barSec
+            if reached {
                 var onOne = false
                 for (i, b) in map.beats.enumerated() where b > lastTT && b <= tt && map.isDownbeat(i) {
                     onOne = true; break
@@ -373,12 +381,14 @@ final class VisualsEngine: ObservableObject {
                 motionTime = 0
             }
             if scene == .collage {
+                collageVideo = !motion.isEmpty && cutsSinceVideo >= 4 && Bool.random()
                 var n = motion.isEmpty ? 0 : Int.random(in: 0..<motion.count)
                 if motion.count > 1, n == motionLoop { n = (n + 1) % motion.count }   // ikke samme stump som lige før
                 collageLoop = n
                 motionLoop = n
                 motionTime = 0
             }
+            cutsSinceVideo = (scene == .motion || (scene == .collage && collageVideo)) ? 0 : cutsSinceVideo + 1
             sceneStart = t
             sceneBeat = beat
             flash = hardCutNow ? 0.3 : 0.6
@@ -391,7 +401,7 @@ final class VisualsEngine: ObservableObject {
                 let avoid = min(recent.count, max(0, pool.count - 2))
                 var pick = -1
                 for _ in 0..<12 {
-                    pick = Int.random(in: -1..<pool.count)
+                    pick = Int.random(in: 0..<5) == 0 ? -1 : Int.random(in: 0..<pool.count)   // coveret ~1 ud af 5
                     if !recent.suffix(avoid).contains(pick) { break }
                 }
                 poolIdx = pick
@@ -542,17 +552,10 @@ final class VisualsEngine: ObservableObject {
             Task { [weak self] in
                 let v = await ArtistImages.shared.video(artist: artist, title: title)
                 guard let self, self.poolKey == key, !(v.stills.isEmpty && v.motion.isEmpty) else { return }
-                var merged: [ArtistImage] = []
-                var rest = self.pool[...]
-                for (i, img) in v.stills.enumerated() {
-                    merged.append(img)
-                    if i % 2 == 1, let r = rest.popFirst() { merged.append(r) }
-                }
-                merged.append(contentsOf: rest)
-                self.pool = merged
-                self.poolIdx = -1
+                // kun få stills fra videoen – covers og bandbilleder er stadig hovedsagen
+                let few = v.stills.shuffled().prefix(max(2, self.pool.count / 5))
+                self.pool.append(contentsOf: few)
                 self.motion = v.motion
-                self.motionFresh = true
             }
         }
     }
@@ -585,9 +588,9 @@ final class VisualsEngine: ObservableObject {
         case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail, .mono, .glitch]
         default:     pool = [.exposure, .diptych, .detail, .duotone, .mono, .glitch, .glitch]
         }
-        pool += [.collage, .collage]                                  // grafik + foto + video i ét
-        if !motion.isEmpty { pool += [.motion, .motion, .collage] }      // snert af bevægelse, med jævne mellemrum
-        if motionFresh, !motion.isEmpty, scene != .motion { motionFresh = false; return .motion }   // vis bevægelsen hurtigt, når den kommer
+        pool += [.collage]                                           // grafik + fotos (af og til video) i ét
+        // video er kun et lille krydderi: højst hvert 5. skift
+        if !motion.isEmpty, cutsSinceVideo >= 4 { pool += [.motion] }
         if scene == .motion { pool.removeAll { $0 == .motion } }   // aldrig to videostumper i træk
         var next = pool.randomElement() ?? .dissolve
         if next == scene { next = pool.randomElement() ?? .dissolve }

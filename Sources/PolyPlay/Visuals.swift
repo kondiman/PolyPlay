@@ -391,7 +391,7 @@ final class VisualsEngine: ObservableObject {
                 var n = Int.random(in: 0..<motion.count)
                 if motion.count > 1, n == motionLoop { n = (n + 1 + Int.random(in: 0..<(motion.count - 1))) % motion.count }
                 motionLoop = n
-                motionFX = Int.random(in: 0..<4)
+                motionFX = Int.random(in: 0..<3)
                 motionTime = 0
             }
             if scene == .collage {
@@ -447,7 +447,6 @@ final class VisualsEngine: ObservableObject {
             switch motionFX {
             case 1: img = mono(img, hit: hit)
             case 2: img = duotone(img, hit: hit, dark: dark)
-            case 3: img = rgbSplit(img, hit: hit)
             default: img = exposure(img, otherImg)
             }
         }
@@ -483,7 +482,7 @@ final class VisualsEngine: ObservableObject {
         }
 
         // pixels på 4-slaget (kun når der er gang i den)
-        if pos == 3, sinceBeat < 0.3, intensity > 0.7, scene == .glitch {
+        if false, scene == .glitch {
             let k = 1 - sinceBeat / 0.3
             img = img.applyingFilter("CIPixellate", parameters: [
                 "inputScale": 8 + 40 * k, "inputCenter": CIVector(x: 0, y: 0)]).cropped(to: rect)
@@ -612,8 +611,8 @@ final class VisualsEngine: ObservableObject {
         switch intensity {
         // flere effekter tilbage (som i første udgave) – alle låst til takten
         case ..<0.4: pool = [.dissolve, .exposure, .duotone, .mono, .detail, .void, .threshold, .halftone, .type]
-        case ..<0.7: pool = [.exposure, .duotone, .diptych, .detail, .mono, .glitch, .void, .threshold, .halftone, .type]
-        default:     pool = [.diptych, .detail, .mono, .glitch, .glitch, .void, .threshold, .threshold, .halftone, .type]
+        case ..<0.7: pool = [.exposure, .duotone, .diptych, .detail, .mono, .void, .threshold, .halftone, .type]
+        default:     pool = [.diptych, .detail, .mono, .void, .threshold, .threshold, .halftone, .type]
         }
         // video er kun et lille krydderi: højst hvert 5. skift
         if !motion.isEmpty, cutsSinceVideo >= 4 { pool += [.motion] }
@@ -866,7 +865,7 @@ final class VisualsEngine: ObservableObject {
         var out = img.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0, "inputContrast": 4.0,
                                                                      "inputBrightness": 0.05])
         if invert { out = out.applyingFilter("CIColorInvert") }
-        return breakup(out.cropped(to: rect), seed: seed &+ Int(since * 3), since: since, bass: bass)
+        return out.cropped(to: rect)              // rent sort/hvidt, ingen rystende skiver
     }
 
     /// kunstner / titel / album i stor fed grotesk på sort eller hvidt, med billedet brudt ind

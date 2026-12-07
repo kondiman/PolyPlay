@@ -183,7 +183,7 @@ final class VisualsEngine: ObservableObject {
     private var storyIdx = -1
 
     /// klassiske greb fra videoredigering
-    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion, merge, stopmo }
+    enum Scene: CaseIterable { case dissolve, exposure, mono, duotone, diptych, glitch, detail, motion, merge, stopmo, vidmerge }
 
     let size = CGSize(width: 960, height: 540)          // lettere for CPU; skaleres op i vinduet
     static let fps = 24.0
@@ -446,6 +446,7 @@ final class VisualsEngine: ObservableObject {
             zoomIn = Bool.random()
             panAngle = Double.random(in: 0..<(2 * .pi))
             diptychSwap = Bool.random()
+            stopHold = min(0.9, max(0.45, 60 / max(60, beatMap?.bpm ?? 100)))
             dipBar = -1; dipFrom = nil; dipTo = nil
             if !pool.isEmpty {
                 // hårdt klip = intet dissolve (billedet springer på slaget); ellers blød crossfade
@@ -472,9 +473,27 @@ final class VisualsEngine: ObservableObject {
             // fast placering hele scenen; den ene halvdel får et nyt billede fra videoen
             // hver 4. takt (blødt tonet), ellers står det andet billede stille
             img = diptych(img, diptychRight(otherImg, beat: beat), swap: diptychSwap)
+        case .vidmerge:
+            // to stills fra videoen, der stille glider over i hinanden i fuld skærm
+            let vids = pool.filter { $0.label == "video" }
+            if vids.count >= 2 {
+                let n = vids.count, i = ((sceneBeat % n) + n) % n
+                if let a = prepared(vids[i].image), let b = prepared(vids[(i + 1) % n].image) {
+                    img = merge(drift(a.base, a.soft), b.base)
+                }
+            }
         case .merge: img = merge(img, otherImg)              // to billeder glider langsomt ind over hinanden
         case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
-        case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
+        case .detail:
+            // grafisk kollage: nyt udsnit OG nyt billede hvert andet slag (hårde klip)
+            let k = (beat - sceneBeat) / 2
+            var src = base
+            if !pool.isEmpty {
+                let n = pool.count
+                let i = ((max(0, poolIdx) + k) % n + n) % n
+                src = prepared(pool[i].image)?.base ?? base
+            }
+            img = detail(src, seed: beat / 2)
         case .motion, .stopmo: break                           // videobillederne ligger allerede i base
         }
 
@@ -679,7 +698,8 @@ final class VisualsEngine: ObservableObject {
         case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail, .merge]
         default:     pool = [.dissolve, .exposure, .diptych, .detail, .duotone, .merge]
         }
-        if !motion.isEmpty { pool += [.motion, .motion, .stopmo, .stopmo] }      // snert af bevægelse, med jævne mellemrum
+        if !motion.isEmpty { pool += [.motion, .motion, .motion] }      // fuldskærm: glidende slowmotion
+        if self.pool.filter({ $0.label == "video" }).count >= 2 { pool += [.vidmerge, .vidmerge] }      // snert af bevægelse, med jævne mellemrum
         if motionFresh, !motion.isEmpty { motionFresh = false; return .motion }   // vis bevægelsen hurtigt, når den kommer
         var next = pool.randomElement() ?? .dissolve
         if next == scene { next = pool.randomElement() ?? .dissolve }
@@ -790,6 +810,15 @@ final class VisualsEngine: ObservableObject {
 
     /// den skiftende halvdel: nye stills fra den officielle video på takten, ellers det andet billede
     private func diptychRight(_ other: CIImage, beat: Int) -> CIImage {
+        // stop motion i den lille ramme: 4 billeder tæt på hinanden fra et klip, hvert holdt et slag,
+        // derefter næste klip
+        if !motion.isEmpty {
+            let k = max(0, Int((t - sceneStart) / stopHold))
+            let loop = motion[(max(0, motionLoop) + k / 4) % motion.count]
+            let n = loop.frames.count
+            let picks = [0, n / 4, n / 2, (3 * n) / 4].map { min(n - 1, $0) }
+            return prepared(loop.frames[picks[k % 4]])?.base ?? other
+        }
         let vids = pool.filter { $0.label == "video" }
         guard !vids.isEmpty else { return other }
         let bar = (beat - sceneBeat) / 16                       // hver 4. takt
@@ -825,7 +854,7 @@ final class VisualsEngine: ObservableObject {
     /// ude af kontekst: et lille, tilfældigt udsnit forstørret op over hele skærmen; nyt udsnit på hvert slag
     private func detail(_ b: CIImage, seed: Int) -> CIImage {
         var r = SeededRandom(seed: UInt64(seed * 17 + 3))
-        let z = CGFloat(2.6 + Double(r.next(30)) / 10)          // 2,6–5,5 gange
+        let z = CGFloat(1.5 + Double(r.next(12)) / 10)          // 1,5–2,6 gange – man kan stadig se hvad det er
         let cx = CGFloat(r.next(Int(size.width))), cy = CGFloat(r.next(Int(size.height)))
         // skævt snit: let drejet, af og til hårdt
         let ang = (CGFloat(r.next(200)) / 100 - 1) * (r.next(4) == 0 ? 0.35 : 0.12)

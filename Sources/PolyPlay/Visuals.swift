@@ -195,6 +195,9 @@ final class VisualsEngine: ObservableObject {
     private var lastTT: Double = 0           // afspilningstid ved forrige billede (til accent-klip)
     private var kickCount = 0                 // stortromme-anslag siden sidste klip
     private var motionFresh = false
+    private var targetBars: Double = 0
+    private var motionFX = 0
+    private var recent: [Int] = []
     private var preparedCache: [ObjectIdentifier: (base: CIImage, soft: CIImage)] = [:]
 
     // korte levende stumper fra den officielle video
@@ -324,16 +327,18 @@ final class VisualsEngine: ObservableObject {
         let driving = intensity > 0.5
         if let map = beatMap, player.current?.url == beatURL {
             let tt = player.meter.position
-            // aldrig før 4 takter; derefter klip PÅ et stortromme-anslag
-            let minBars: Double = intensity > 0.72 ? 4 : 8
-            if driving {
-                var crossed = false
-                for k in map.kicks where k > lastTT && k <= tt { crossed = true; break }
-                if sinceScene >= minBars * barSec && crossed { doCut = true }
-                else if sinceScene > 16 * barSec { doCut = true }
-            } else {
-                // rolig sektion: lange, bløde overgange
-                if sinceScene > max(24, 8 * barSec) { doCut = true }
+            // klip ALTID på en 1'er i takten. Længden varierer fra klip til klip
+            // (4, 8 eller 16 takter), kortere i energiske partier, længere i rolige.
+            if targetBars == 0 {
+                let choices: [Double] = driving ? [4, 4, 8, 8, 16] : [8, 16, 16]
+                targetBars = choices.randomElement() ?? 8
+            }
+            if sinceScene >= targetBars * barSec - 0.25 * barSec {
+                var onOne = false
+                for (i, b) in map.beats.enumerated() where b > lastTT && b <= tt && map.isDownbeat(i) {
+                    onOne = true; break
+                }
+                if onOne || sinceScene > (targetBars + 2) * barSec { doCut = true; targetBars = 0 }
             }
             lastTT = tt
         } else {
@@ -347,7 +352,11 @@ final class VisualsEngine: ObservableObject {
         if doCut {
             scene = pickScene(intensity)
             if scene == .motion, !motion.isEmpty {
-                motionLoop = (motionLoop + 1) % motion.count    // næste levende stump
+                // tilfældig stump, aldrig den samme to gange i træk
+                var n = Int.random(in: 0..<motion.count)
+                if motion.count > 1, n == motionLoop { n = (n + 1 + Int.random(in: 0..<(motion.count - 1))) % motion.count }
+                motionLoop = n
+                motionFX = Int.random(in: 0..<4)
                 motionTime = 0
             }
             sceneStart = t
@@ -358,7 +367,16 @@ final class VisualsEngine: ObservableObject {
                 dissolveFrom = (hardCutNow || preBlended) ? nil : prev
                 dissolveStart = t
                 // videobilleder vises i rækkefølge, så ikoniske klip (robotterne, bilen) læses som videoen
-                poolIdx = poolIdx + 1 >= pool.count ? -1 : poolIdx + 1
+                // tilfældigt billede (eller coveret), men ikke et af de seneste
+                let avoid = min(recent.count, max(0, pool.count - 2))
+                var pick = -1
+                for _ in 0..<12 {
+                    pick = Int.random(in: -1..<pool.count)
+                    if !recent.suffix(avoid).contains(pick) { break }
+                }
+                poolIdx = pick
+                recent.append(pick)
+                if recent.count > 12 { recent.removeFirst() }
                 label = poolIdx >= 0 ? pool[poolIdx].label : ""
             }
         }
@@ -375,7 +393,13 @@ final class VisualsEngine: ObservableObject {
         case .diptych: img = diptych(img, otherImg, swap: (beat / 4) % 2 == 1)
         case .glitch: img = rgbSplit(breakup(img, seed: beat, since: sinceBeat, bass: bass), hit: hit)
         case .detail: img = detail(base, seed: beat / 4)       // nyt udsnit pr. takt, ikke pr. slag
-        case .motion: break                                    // den levende stump kører allerede i base
+        case .motion:                                          // den levende stump kører i base – med en behandling ovenpå
+            switch motionFX {
+            case 1: img = mono(img, hit: hit)
+            case 2: img = duotone(img, hit: hit, dark: dark)
+            case 3: img = rgbSplit(img, hit: hit)
+            default: img = exposure(img, otherImg)
+            }
         }
 
         // (ingen puls på slaget – bevægelsen holdes flydende og kontinuerlig)
@@ -390,7 +414,8 @@ final class VisualsEngine: ObservableObject {
         }
 
         // grafiske brud kun sjældent, i hård musik – ét enkelt klip pr. 4 takter på 1'eren
-        if onBeat, pos == 0, intensity > 0.6, (beat / 4) % 4 == 0 {
+        // grafiske brud på 1'eren: hver 4. takt i hård musik, hver 8. i mellemtempo
+        if onBeat, pos == 0, intensity > 0.45, (beat / 4) % (intensity > 0.65 ? 4 : 8) == 0 {
             img = graphicBreak(img, seed: beat)
         }
 
@@ -472,6 +497,8 @@ final class VisualsEngine: ObservableObject {
         storyLine = ""
         motion = []
         motionLoop = -1
+        recent = []
+        targetBars = 0
         guard !artist.isEmpty else { return }
         // hvert nummer får sin egen rækkefølge og sit eget udvalg af album-/kunstnerbilleder
         let seed = UInt64(truncatingIfNeeded: key.hashValue)
@@ -531,12 +558,14 @@ final class VisualsEngine: ObservableObject {
         // en levende stump fra den officielle video (.motion) vægtes ind, når der er nogen.
         var pool: [Scene]
         switch intensity {
-        case ..<0.4: pool = [.dissolve, .dissolve, .exposure, .duotone, .dissolve]
-        case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail]
-        default:     pool = [.dissolve, .exposure, .diptych, .detail, .duotone]
+        // flere effekter tilbage (som i første udgave) – alle låst til takten
+        case ..<0.4: pool = [.dissolve, .exposure, .duotone, .mono, .detail, .exposure]
+        case ..<0.7: pool = [.dissolve, .exposure, .duotone, .diptych, .detail, .mono, .glitch]
+        default:     pool = [.exposure, .diptych, .detail, .duotone, .mono, .glitch, .glitch]
         }
         if !motion.isEmpty { pool += [.motion, .motion, .motion] }      // snert af bevægelse, med jævne mellemrum
-        if motionFresh, !motion.isEmpty { motionFresh = false; return .motion }   // vis bevægelsen hurtigt, når den kommer
+        if motionFresh, !motion.isEmpty, scene != .motion { motionFresh = false; return .motion }   // vis bevægelsen hurtigt, når den kommer
+        if scene == .motion { pool.removeAll { $0 == .motion } }   // aldrig to videostumper i træk
         var next = pool.randomElement() ?? .dissolve
         if next == scene { next = pool.randomElement() ?? .dissolve }
         return next
@@ -572,7 +601,7 @@ final class VisualsEngine: ObservableObject {
         let ne = src.extent
         src = src.transformed(by: CGAffineTransform(translationX: (size.width - ne.width) / 2, y: (size.height - ne.height) / 2))
         // varm, falmet filmtone (boards of canada): dæmpet farve, bløde sorte, let gul-grøn vask
-        src = src.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.34, "inputContrast": 0.96,
+        src = src.applyingFilter("CIColorControls", parameters: ["inputSaturation": 0.45, "inputContrast": 1.1,
                                                                  "inputBrightness": 0.02])
             .applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: 0.98, y: 0.02, z: 0, w: 0),

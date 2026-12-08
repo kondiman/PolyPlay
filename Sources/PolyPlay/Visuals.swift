@@ -341,6 +341,10 @@ final class VisualsEngine: ObservableObject {
             if fj != fi, let b = base, let nb = prepared(loop.frames[fj]) {
                 base = mix(b, nb.base, CGFloat(pos - Double(fi)))
             }
+        } else if chosen == nil, player.isLive {
+            // stream uden cover og uden billeder: det flydende farveforløb, også i fuld skærm
+            let g = StreamGradient.ciImage(seed: StreamGradient.seed(player.currentStream?.url ?? ""), t: t * 2, size: size)
+            base = g; soft = g; srcNS = nil
         } else {
             prepareSource(chosen)
         }

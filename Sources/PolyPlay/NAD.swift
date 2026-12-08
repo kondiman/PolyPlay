@@ -520,6 +520,8 @@ struct NADDisplayView: View {
                 Image(nsImage: img).resizable().interpolation(.high)
                     .aspectRatio(contentMode: .fill)
                     .frame(width: 148, height: 148).clipped()
+            } else if player.isLive {
+                StreamGradientView(key: player.currentStream?.url ?? "").frame(width: 148, height: 148)
             } else {
                 Circle().fill(Color(hex: 0x8f8d88).opacity(0.6)).frame(width: 64, height: 64).offset(x: 18, y: -11)
             }

@@ -136,6 +136,11 @@ struct ClassicDisplayView: View {
                     .aspectRatio(contentMode: .fill)
                     .frame(width: 148, height: 148)
                     .clipShape(RoundedRectangle(cornerRadius: 2))
+            } else if player.isLive {
+                // stream uden cover: stille, flydende farveforløb
+                StreamGradientView(key: player.currentStream?.url ?? "")
+                    .frame(width: 148, height: 148)
+                    .clipShape(RoundedRectangle(cornerRadius: 2))
             } else {
                 RoundedRectangle(cornerRadius: 2)
                     .fill(LinearGradient(colors: [Color(hex: 0x5d6f55), Color(hex: 0x1e241c)],

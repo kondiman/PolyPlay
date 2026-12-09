@@ -192,7 +192,7 @@ enum LCDPalette: String, CaseIterable {
         case .blue:   return (0x232c78, 0xc0ccff, 0x2e3889, 0.30)   // lyseblå på dybblå (mpc1000 / mpc60 mk2 / 3000)
         case .white:  return (0x060707, 0xf2f4f3, 0x131515, 0.35)   // hvid på sort
         case .arctic: return (0xdfe4e3, 0x16191b, 0xcfd5d4, 0.00)   // sort på hvid
-        case .oled:   return (0x03070a, 0x86dcff, 0x08141a, 0.55)   // denon-lyseblå vfd på sort
+        case .oled:   return (0x03080a, 0x78e6f0, 0x071619, 0.60)   // denon-lyseblå vfd på sort
         }
     }
 
@@ -222,6 +222,8 @@ struct LCDColors: Equatable {
         bg = Self.mix(bg, light ? 0xffffff : 0x000000, deep * (light ? 0.35 : 0.9))
         ghost = Self.mix(ghost, bg, deep * 0.85)
         on = Self.mix(on, light ? 0x000000 : 0xffffff, deep * (light ? 0.4 : 0.18))
+        // denon-lyseblå: farven holdes ren (ikke hvidere i toppen), så den står som i eksemplet
+        if palette == .oled { on = Self.mix(bg, c.on, 0.2 + 0.8 * min(1, k / 0.5)) }
         self.bg = Color(hex: bg)
         self.on = Color(hex: on)
         self.ghost = Color(hex: ghost)
@@ -251,6 +253,7 @@ struct MPCDisplayView: View {
     @ObservedObject var meter: Meter
     @AppStorage("lcdColor") private var lcdColor = LCDPalette.green.rawValue
     @AppStorage("lcdContrast") private var lcdContrast = 0.6
+    @AppStorage("lcdLegends") private var showLegends = false
     @AppStorage("mpcVUMode") private var vuMode = 0      // 0 lcd · 1 farvede prikker · 2 farvede linjer
 
     static let width: CGFloat = PolyPlayApp.size.width - 56
@@ -311,8 +314,8 @@ struct MPCDisplayView: View {
                 .offset(x: LCDGrid.x(Self.rightCol), y: LCDGrid.y(0))
                 .onTapGesture { vuMode = (vuMode + 1) % 3 }
             LCDProgressLayer(dots: progressDots, colors: colors).equatable()
+            if showLegends { LCDLegends().equatable() }
             seekArea
-            diskLamp
             if booting {
                 bootLayer
             }
@@ -754,5 +757,46 @@ private struct GhostGrid: View, Equatable {
         }
         .allowsHitTesting(false)
         .drawingGroup()
+    }
+}
+
+
+/// faste orange titler trykt i glasset (som på Denon-afspillere)
+private struct LCDLegends: View, Equatable {
+    static let orange = Color(hex: 0xff961e)
+    static let db: [(Double, String)] = [(0, "-40"), (0.25, "-20"), (0.45, "-10"), (0.6, "-6"),
+                                         (0.71, "-3"), (0.79, "0"), (0.86, "+3"), (1, "OVER")]
+
+    var body: some View {
+        let top = LCDGrid.y0 - 9.5
+        let mid = LCDGrid.y(3) - 9
+        let c = MPCDisplayView.rightCol
+        let vu0 = LCDGrid.x(c + 2)
+        let span = 14 * LCDGrid.cell - LCDGrid.cell + 5 * LCDGrid.dot
+        ZStack(alignment: .topLeading) {
+            label("MIN  SEC", LCDGrid.x(MPCDisplayView.leftCol), top)
+            label("TITLE", LCDGrid.x(MPCDisplayView.infoCol), top)
+            label("dB", LCDGrid.x(c) - 4, top)
+            ForEach(Self.db, id: \.1) { f, t in
+                let x = vu0 + CGFloat(f) * span
+                Text(t).font(.system(size: 5.6, weight: .bold))
+                    .fixedSize()
+                    .frame(width: 30)
+                    .offset(x: x - 15, y: top)
+                Rectangle().frame(width: 0.6, height: 1.8)
+                    .offset(x: x, y: top + 6.5)
+            }
+            label("TOTAL   REMAIN", LCDGrid.x(MPCDisplayView.leftCol), mid)
+            label("ARTIST / ALBUM", LCDGrid.x(MPCDisplayView.infoCol), mid)
+            label("FORMAT", LCDGrid.x(c), mid)
+            label("TRACK", LCDGrid.x(MPCDisplayView.leftCol), LCDGrid.y(7) - 9)
+        }
+        .foregroundColor(Self.orange)
+        .shadow(color: Self.orange.opacity(0.6), radius: 1.5)
+        .allowsHitTesting(false)
+    }
+
+    private func label(_ t: String, _ x: CGFloat, _ y: CGFloat) -> some View {
+        Text(t).font(.system(size: 5.6, weight: .bold)).fixedSize().offset(x: x, y: y)
     }
 }

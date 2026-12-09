@@ -392,7 +392,7 @@ private struct ConsoleKey: View {
         .onAppear { shownGlow = item.glow }
         .onChange(of: item.glow) { g in
             if g == .off { shownGlow = g }
-            else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { shownGlow = item.glow } }
+            else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { shownGlow = g } }
         }
         .disabled(item.disabled)
         .opacity(item.disabled ? 0.45 : 1)

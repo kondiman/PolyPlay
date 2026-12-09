@@ -50,6 +50,7 @@ struct PolyPlayApp: App {
     @StateObject private var video = VideoController()
     @AppStorage("displayStyle") private var displayStyle = DisplayStyle.classic.rawValue
     @AppStorage("keyClicks") private var keyClicks = true
+    @AppStorage("lcdLegends") private var lcdLegends = false
 
     var body: some Scene {
         WindowGroup("poly play") {
@@ -78,6 +79,7 @@ struct PolyPlayApp: App {
                 .keyboardShortcut("2", modifiers: .command)
                 Divider()
                 Toggle("tasteklik", isOn: $keyClicks)
+                Toggle("orange titler i mpc-display", isOn: $lcdLegends)
             }
         }
     }

@@ -20,62 +20,7 @@ struct ContentView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-                .padding(.top, 34)
-            HLine().padding(.top, 18)
-
-            // displayet: musik, eller rullet ned med film
-            Group {
-                if video.isActive {
-                    VideoDisplayView(video: video, clock: video.clock, width: displayWidth, height: videoHeight)
-                        .transition(.asymmetric(insertion: .opacity, removal: .opacity))
-                } else {
-                    VStack(alignment: .leading, spacing: 14) {
-                        SectionTitle(text: "player")
-                        if displayStyle == DisplayStyle.mpc.rawValue {
-                            MPCDisplayView(meter: player.meter)
-                        } else {
-                            ClassicDisplayView(meter: player.meter)
-                        }
-                    }
-                    .transition(.opacity)
-                }
-            }
-            // højden animeres: displayet "ruller ned" til filmens format og op igen
-            .frame(height: video.isActive ? videoHeight + 40 : 212, alignment: .top)
-            .clipped()
-            .acceptsVideoDrop(video)
-            .padding(.top, video.isActive ? 16 : 22)
-
-            // venstre: tangenter + bibliotek · højre: favoritstreams hele vejen ned
-            HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    controls
-                    if !video.isActive {
-                        HLine().padding(.top, 24)
-                        LibraryPane(browser: browser)
-                            .padding(.top, 26)
-                            .transition(.opacity)
-                    }
-                }
-                .frame(width: 626)
-                .frame(maxHeight: .infinity, alignment: .top)
-                if !video.isActive {
-                    VLine().padding(.leading, 24).padding(.trailing, 22)
-                    StreamsPane()
-                        .transition(.opacity)
-                }
-            }
-            .padding(.top, video.isActive ? 18 : 22)
-            .frame(maxHeight: .infinity, alignment: .top)
-        }
-        .padding(.horizontal, 28)
-        .padding(.bottom, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Theme.front.ignoresSafeArea())
-        .id(displayStyle)                      // nyt "apparat": alt tegnes om med de nye farver
-        .foregroundColor(Theme.text)
+        framed
         // visuals overtager vinduet (efter 2 min uden aktivitet, eller klik på coveret)
         .overlay(
             Group {
@@ -110,6 +55,75 @@ struct ContentView: View {
                 browser.scrollTrack = t.id
             }
         }
+    }
+
+    // opdelt i mindre dele, så compileren kan typetjekke på rimelig tid
+    private var framed: some View {
+        mainColumn
+            .padding(.horizontal, 28)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.front.ignoresSafeArea())
+            .id(displayStyle)                      // nyt "apparat": alt tegnes om med de nye farver
+            .foregroundColor(Theme.text)
+    }
+
+    private var mainColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(.top, 34)
+            HLine().padding(.top, 18)
+            displaySection
+            lowerSection
+        }
+    }
+
+    private var displaySection: some View {
+            Group {
+            if video.isActive {
+                VideoDisplayView(video: video, clock: video.clock, width: displayWidth, height: videoHeight)
+                    .transition(.asymmetric(insertion: .opacity, removal: .opacity))
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    SectionTitle(text: "player")
+                    if displayStyle == DisplayStyle.mpc.rawValue {
+                        MPCDisplayView(meter: player.meter)
+                    } else {
+                        ClassicDisplayView(meter: player.meter)
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+        // højden animeres: displayet "ruller ned" til filmens format og op igen
+        .frame(height: video.isActive ? videoHeight + 40 : 212, alignment: .top)
+        .clipped()
+        .acceptsVideoDrop(video)
+        .padding(.top, video.isActive ? 16 : 22)
+
+    }
+
+    private var lowerSection: some View {
+            HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                controls
+                if !video.isActive {
+                    HLine().padding(.top, 24)
+                    LibraryPane(browser: browser)
+                        .padding(.top, 26)
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: 626)
+            .frame(maxHeight: .infinity, alignment: .top)
+            if !video.isActive {
+                VLine().padding(.leading, 24).padding(.trailing, 22)
+                StreamsPane()
+                    .transition(.opacity)
+            }
+        }
+        .padding(.top, video.isActive ? 18 : 22)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     // MARK: header

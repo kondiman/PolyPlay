@@ -115,7 +115,10 @@ struct LCDGrid {
     static let dotSize: CGFloat = 1.5
 
     static func x(_ col: Int) -> CGFloat { x0 + CGFloat(col) * cell }
-    static func y(_ row: Int) -> CGFloat { y0 + CGFloat(row) * line }
+    /// de tre små tekstlinjer (3-5) får en prik ekstra luft imellem sig; linje 2 og 6 er tomme
+    static func y(_ row: Int) -> CGFloat {
+        y0 + CGFloat(row) * line + (row == 3 ? -dot : row == 5 ? dot : 0)
+    }
 
     /// lille tekst: ét tegn pr. felt
     static func addText(_ p: inout LCDDots, _ s: String, col: Int, row: Int) {
@@ -185,11 +188,11 @@ enum LCDPalette: String, CaseIterable {
         switch self {
         case .green:  return (0x0a0d05, 0xcbec3c, 0x151b09, 0.45)   // gulgrøn (som mpc1000) på sort
         case .yellow: return (0xcde82c, 0x1d2a0a, 0xbcd626, 0.00)   // mpc1000: mørk skrift på gulgrøn
-        case .red:    return (0x0d0605, 0xff4636, 0x1b0b09, 0.50)   // rød på sort
+        case .red:    return (0x0c0403, 0xff1e14, 0x230806, 0.60)   // kraftig rød på sort
         case .blue:   return (0x232c78, 0xc0ccff, 0x2e3889, 0.30)   // lyseblå på dybblå (mpc1000 / mpc60 mk2 / 3000)
         case .white:  return (0x060707, 0xf2f4f3, 0x131515, 0.35)   // hvid på sort
         case .arctic: return (0xdfe4e3, 0x16191b, 0xcfd5d4, 0.00)   // sort på hvid
-        case .oled:   return (0x020504, 0x43ecc4, 0x07110f, 0.50)   // mpc500: turkis oled på sort
+        case .oled:   return (0x03070a, 0x86dcff, 0x08141a, 0.55)   // denon-lyseblå vfd på sort
         }
     }
 
@@ -206,19 +209,27 @@ struct LCDColors: Equatable {
     init(_ palette: LCDPalette, contrast: Double) {
         let c = palette.colors
         let k = max(0, min(1, contrast))
-        // under midten: baggrunden løftes mod skriften, og skriften svækkes
-        let lift = max(0, 0.6 - k) * 0.45
+        // større udsving hele vejen rundt (som en rigtig lcd-kontrast):
+        // nede i bunden flyder baggrund og skrift næsten sammen og de slukkede prikker står tydeligt frem
+        let lift = max(0, 0.5 - k) * 1.1
         var bg = Self.mix(c.bg, c.on, lift)
-        var ghost = Self.mix(c.ghost, c.on, lift * 1.1)
-        let on = Self.mix(bg, c.on, 0.45 + 0.55 * min(1, k / 0.6))
-        // over midten: baggrund og slukkede prikker synker mod sort
-        let deep = max(0, k - 0.6) * 1.4
-        bg = Self.mix(bg, 0x000000, deep)
-        ghost = Self.mix(ghost, bg, deep * 0.6)
+        var ghost = Self.mix(c.ghost, c.on, lift * 1.25)
+        var on = Self.mix(bg, c.on, 0.2 + 0.8 * min(1, k / 0.5))
+        // oppe i toppen: sort baggrund, de slukkede prikker forsvinder, skriften bliver skarpere og lysere
+        let deep = max(0, k - 0.5) * 2
+        // lyse displays (sort på hvid, gulgrøn): baggrunden bliver lysere og skriften mørkere i stedet
+        let light = Self.lum(c.bg) > 0.5
+        bg = Self.mix(bg, light ? 0xffffff : 0x000000, deep * (light ? 0.35 : 0.9))
+        ghost = Self.mix(ghost, bg, deep * 0.85)
+        on = Self.mix(on, light ? 0x000000 : 0xffffff, deep * (light ? 0.4 : 0.18))
         self.bg = Color(hex: bg)
         self.on = Color(hex: on)
         self.ghost = Color(hex: ghost)
-        self.glow = c.glow * min(1, k / 0.6)
+        self.glow = c.glow * (0.15 + 1.35 * k)
+    }
+
+    private static func lum(_ v: UInt32) -> Double {
+        (0.3 * Double((v >> 16) & 0xff) + 0.59 * Double((v >> 8) & 0xff) + 0.11 * Double(v & 0xff)) / 255
     }
 
     private static func mix(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
@@ -240,6 +251,7 @@ struct MPCDisplayView: View {
     @ObservedObject var meter: Meter
     @AppStorage("lcdColor") private var lcdColor = LCDPalette.green.rawValue
     @AppStorage("lcdContrast") private var lcdContrast = 0.6
+    @AppStorage("mpcVUMode") private var vuMode = 0      // 0 lcd · 1 farvede prikker · 2 farvede linjer
 
     static let width: CGFloat = PolyPlayApp.size.width - 56
     static let height: CGFloat = 180
@@ -265,22 +277,42 @@ struct MPCDisplayView: View {
             // lange stream-titler ruller tegn for tegn hen over de store felter
             if let roll = rollingTitle {
                 TimelineView(.periodic(from: Date(), by: Self.rollStep)) { tl in
+                    let once = player.currentStream == nil
+                    let done = once && (rollStart.map { tl.date.timeIntervalSince($0) >= Self.rollOnceLength(roll) } ?? true)
                     LCDTextLayer(lines: [LCDLine(col: Self.infoCol, row: 0,
-                                                 text: Self.window(roll, at: tl.date), big: true)],
+                                                 text: done ? LCDFont.fit(roll, Self.titleChars)
+                                                     : Self.window(roll, at: tl.date, from: once ? rollStart : nil),
+                                                 big: true)],
                                  colors: colors).equatable()
                 }
             }
+            // klik på titlen: rul én gang til
+            Color.clear
+                .frame(width: LCDGrid.x(Self.infoCol + 2 * Self.titleChars) - LCDGrid.x(Self.infoCol), height: 34)
+                .contentShape(Rectangle())
+                .offset(x: LCDGrid.x(Self.infoCol), y: LCDGrid.y(0))
+                .onTapGesture { rollStart = Date() }
             // hurtige værdier: tæller, tid, vu og track-bar – kun når et tegn/en blok/en prik skifter
             // tre selvstændige lag, så hvert kun tegnes om når netop dets indhold skifter:
             // tæller/tid (1 gang i sekundet), l/r-blokke og track-baren (ét felt ad gangen)
             LCDClockLayer(counter: LCDFont.fit(formatTime(meter.position), 7),
                           time: LCDFont.fit(timeText, 14), colors: colors).equatable()
-            LCDMeterLayer(vuL: vuHeld.0, vuR: vuHeld.1, colors: colors).equatable()
+            LCDMeterLayer(vuL: vuHeld.0, vuR: vuHeld.1,
+                          peakL: vuMode == 0 ? 0 : vuSampler.peak[0], peakR: vuMode == 0 ? 0 : vuSampler.peak[1],
+                          mode: vuMode, colors: colors).equatable()
+            // klik på vu-meteret: lcd-blokke → farvede prikker → farvede linjer
+            Color.clear
+                .frame(width: LCDGrid.x(Self.rightCol + 2 + Self.vuBlocks) - LCDGrid.x(Self.rightCol), height: 34)
+                .contentShape(Rectangle())
+                .offset(x: LCDGrid.x(Self.rightCol), y: LCDGrid.y(0))
+                .onTapGesture { vuMode = (vuMode + 1) % 3 }
             LCDProgressLayer(dots: progressDots, colors: colors).equatable()
             seekArea
         }
         .frame(width: Self.width, height: Self.height, alignment: .topLeading)
         .clipShape(RoundedRectangle(cornerRadius: 4))
+        .onAppear { rollStart = Date() }
+        .onChange(of: player.current) { _ in rollStart = Date() }      // nyt nummer: titlen ruller én gang
         .background(RoundedRectangle(cornerRadius: 5).fill(Color.white).offset(y: 1))
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(hex: 0x9a9c99), lineWidth: 1))
     }
@@ -291,17 +323,23 @@ struct MPCDisplayView: View {
     static let titleChars = 12
     static let rollStep: TimeInterval = 0.32
 
-    /// streams: titler der er for lange ruller; filer afkortes med punktum
+    /// streams: lange titler ruller hele tiden. Numre fra albums ruller én gang, når de starter
+    /// (og igen ved klik på titlen) – derefter står titlen afkortet med punktum.
+    @State private var rollStart: Date? = nil
     private var rollingTitle: String? {
-        guard player.currentStream != nil else { return nil }
         let t = LCDFont.clean(titleText.uppercased())
-        return t.count > Self.titleChars ? t : nil
+        guard t.count > Self.titleChars else { return nil }
+        if player.currentStream != nil { return t }
+        guard let st = rollStart, Date().timeIntervalSince(st) < Self.rollOnceLength(t) else { return nil }
+        return t
     }
+    static func rollOnceLength(_ t: String) -> TimeInterval { Double(t.count + 4) * rollStep }
 
     /// 12 tegn af den rullende titel; teksten går rundt med lidt luft imellem
-    static func window(_ text: String, at date: Date) -> String {
+    static func window(_ text: String, at date: Date, from: Date? = nil) -> String {
         let chars = Array(text + "    ")
-        let start = Int(date.timeIntervalSinceReferenceDate / rollStep) % chars.count
+        let ref = from.map { date.timeIntervalSince($0) } ?? date.timeIntervalSinceReferenceDate
+        let start = Int(max(0, ref) / rollStep) % chars.count
         return String((0..<titleChars).map { chars[(start + $0) % chars.count] })
     }
 
@@ -329,8 +367,14 @@ struct MPCDisplayView: View {
             vuSampler.tick = tick
             vuSampler.l = vuCount(SpectrumAnalyzer.bands)
             vuSampler.r = vuCount(SpectrumAnalyzer.bands + 1)
+            // peak: står ca. 1 sek., falder så en prik-søjle ad gangen
+            let now = Date().timeIntervalSinceReferenceDate
+            for (v, i) in [(vuSampler.l, 0), (vuSampler.r, 1)] {
+                if v >= vuSampler.peak[i] { vuSampler.peak[i] = v; vuSampler.peakAt[i] = now }
+                else if now - vuSampler.peakAt[i] > 1.0 { vuSampler.peak[i] = max(v, vuSampler.peak[i] - 1) }
+            }
         }
-        if player.state != .playing { vuSampler.l = 0; vuSampler.r = 0 }
+        if player.state != .playing { vuSampler.l = 0; vuSampler.r = 0; vuSampler.peak = [0, 0] }
         return (vuSampler.l, vuSampler.r)
     }
 
@@ -451,6 +495,8 @@ struct MPCDisplayView: View {
 
 /// holder L/R-værdierne mellem lcd-opdateringerne
 final class VUSampler {
+    var peak = [0, 0]
+    var peakAt = [0.0, 0.0]
     var tick = -1
     var l = 0
     var r = 0
@@ -522,7 +568,14 @@ private struct LCDClockLayer: View, Equatable {
 private struct LCDMeterLayer: View, Equatable {
     var vuL: Int        // antal tændte prikkolonner (5 pr. blok)
     var vuR: Int
+    var peakL = 0
+    var peakR = 0
+    var mode = 0        // 0 lcd · 1 farvede prikker · 2 farvede linjer
     var colors: LCDColors
+
+    static let green = Color(hex: 0x46eb5a), orange = Color(hex: 0xffa01e), red = Color(hex: 0xff2d23)
+    /// blok 0-9 grøn, 10-11 orange, 12-13 rød
+    static func zone(_ k: Int) -> Int { let b = k / 5; return b < 10 ? 0 : (b < 12 ? 1 : 2) }
 
     var body: some View {
         Canvas { ctx, _ in
@@ -530,17 +583,49 @@ private struct LCDMeterLayer: View, Equatable {
             let c0 = MPCDisplayView.rightCol
             LCDGrid.addText(&p, "L", col: c0, row: 0)
             LCDGrid.addText(&p, "R", col: c0, row: 1)
-            for (row, n) in [(0, vuL), (1, vuR)] {
-                for k in 0..<max(0, n) {
+            if mode == 0 {
+                for (row, n) in [(0, vuL), (1, vuR)] {
+                    for k in 0..<max(0, n) {
+                        let col = c0 + 2 + k / 5, rx = k % 5
+                        for ry in 0..<7 {
+                            p.addRect(CGRect(x: LCDGrid.x(col) + CGFloat(rx) * LCDGrid.dot,
+                                             y: LCDGrid.y(row) + CGFloat(ry) * LCDGrid.dot,
+                                             width: LCDGrid.dotSize, height: LCDGrid.dotSize))
+                        }
+                    }
+                }
+                p.fill(ctx, colors.on)
+                return
+            }
+            p.fill(ctx, colors.on)
+            // farvet: grøn → orange → rød, med peak der hænger
+            var zones = [LCDDots(), LCDDots(), LCDDots()]
+            let total = MPCDisplayView.vuBlocks * 5
+            for (row, n, pk) in [(0, vuL, peakL), (1, vuR, peakR)] {
+                for k in 0..<total where k < n || (pk > 0 && (k == pk - 1 || k == pk - 2)) {
                     let col = c0 + 2 + k / 5, rx = k % 5
-                    for ry in 0..<7 {
-                        p.addRect(CGRect(x: LCDGrid.x(col) + CGFloat(rx) * LCDGrid.dot,
-                                         y: LCDGrid.y(row) + CGFloat(ry) * LCDGrid.dot,
-                                         width: LCDGrid.dotSize, height: LCDGrid.dotSize))
+                    let x = LCDGrid.x(col) + CGFloat(rx) * LCDGrid.dot
+                    if mode == 2 {
+                        // linjer: én sammenhængende lodret streg pr. prik-søjle
+                        zones[Self.zone(k)].addRect(CGRect(x: x, y: LCDGrid.y(row), width: LCDGrid.dotSize,
+                                                          height: 6 * LCDGrid.dot + LCDGrid.dotSize))
+                    } else {
+                        for ry in 0..<7 {
+                            zones[Self.zone(k)].addRect(CGRect(x: x, y: LCDGrid.y(row) + CGFloat(ry) * LCDGrid.dot,
+                                                              width: LCDGrid.dotSize, height: LCDGrid.dotSize))
+                        }
                     }
                 }
             }
-            p.fill(ctx, colors.on)
+            for (i, c) in [Self.green, Self.orange, Self.red].enumerated() where !zones[i].rects.isEmpty {
+                let path = zones[i].path
+                ctx.drawLayer { l in
+                    l.addFilter(.blur(radius: 1.8))
+                    l.opacity = 0.6
+                    l.fill(path, with: .color(c))
+                }
+                zones[i].fill(ctx, c)
+            }
         }
         .allowsHitTesting(false)
     }

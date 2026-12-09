@@ -317,7 +317,7 @@ private struct BraunKeyStyle: ButtonStyle {
 
 // MARK: - konsol-knapper: firkantede hætter i hård plast, samlet i en bank, lyser indefra
 
-enum KeyGlow { case off, green, amber, orange, red }
+enum KeyGlow { case off, green, amber, amberBlink, orange, red }
 
 struct ConsoleKeyItem {
     var symbol: String
@@ -393,8 +393,22 @@ private struct ConsoleKeyStyle: ButtonStyle {
     var redWhilePressed: Bool
 
     func makeBody(configuration: Configuration) -> some View {
+        Group {
+            if glow == .amberBlink {
+                // pause: blinker gult med 1 sekunds interval
+                TimelineView(.periodic(from: .now, by: 1)) { tl in
+                    let on = Int(tl.date.timeIntervalSinceReferenceDate) % 2 == 0
+                    key(configuration, on ? .amber : .off)
+                }
+            } else {
+                key(configuration, glow)
+            }
+        }
+    }
+
+    private func key(_ configuration: Configuration, _ base: KeyGlow) -> some View {
         let pressed = configuration.isPressed
-        let lit: KeyGlow = (pressed && redWhilePressed) ? .red : glow
+        let lit: KeyGlow = (pressed && redWhilePressed) ? .red : base
         return ZStack {
             RoundedRectangle(cornerRadius: 1.5).fill(fill(lit))
             if pressed && lit == .off {
@@ -438,8 +452,8 @@ private struct ConsoleKeyStyle: ButtonStyle {
                                                         .init(color: Color(hex: 0xdfe0dc), location: 0.5),
                                                         .init(color: Color(hex: 0xcfd0cb), location: 1)],
                                                 startPoint: .top, endPoint: .bottom))
-        case .green: return AnyShapeStyle(radial(0xeefbdf, 0xbfe39f, 0x7fae62))
-        case .amber: return AnyShapeStyle(radial(0xfff4d6, 0xf6cf7c, 0xcf9636))
+        case .green: return AnyShapeStyle(KeyPaint.green(radius: 34))
+        case .amber, .amberBlink: return AnyShapeStyle(KeyPaint.amber(radius: 34))
         case .orange: return AnyShapeStyle(radial(0xffe7d0, 0xffa95a, 0xe06a1e))
         case .red: return AnyShapeStyle(radial(0xffe1da, 0xf39582, 0xc4452f))
         }
@@ -448,8 +462,8 @@ private struct ConsoleKeyStyle: ButtonStyle {
     private func symbolColor(_ g: KeyGlow) -> Color {
         switch g {
         case .off: return Color(hex: 0x3a3c3b)
-        case .green: return Color(hex: 0x203018)
-        case .amber: return Color(hex: 0x3e2b0c)
+        case .green: return Color(hex: 0x173010)
+        case .amber, .amberBlink: return Color(hex: 0x3e2b0c)
         case .orange: return Color(hex: 0x40200a)
         case .red: return Color(hex: 0x3d1209)
         }
@@ -458,8 +472,8 @@ private struct ConsoleKeyStyle: ButtonStyle {
     private func haloColor(_ g: KeyGlow) -> Color {
         switch g {
         case .off: return .clear
-        case .green: return Color(hex: 0xa9e07f).opacity(0.55)
-        case .amber: return Color(hex: 0xffc95e).opacity(0.55)
+        case .green: return Color(hex: 0x8fe04a).opacity(0.65)
+        case .amber, .amberBlink: return Color(hex: 0xffc04a).opacity(0.6)
         case .orange: return Color(hex: 0xff9a3c).opacity(0.6)
         case .red: return Color(hex: 0xff8a70).opacity(0.6)
         }
@@ -473,11 +487,20 @@ enum KeyPaint {
                                             .init(color: Color(hex: 0xdfe0dc), location: 0.5),
                                             .init(color: Color(hex: 0xcfd0cb), location: 1)],
                                     startPoint: .top, endPoint: .bottom)
+    /// grøn med "brændt" lyskegle i midten (som på denon): næsten hvid inderst, mættet grøn ud mod kanten
     static func green(radius: CGFloat) -> RadialGradient {
-        RadialGradient(stops: [.init(color: Color(hex: 0xeefbdf), location: 0),
-                               .init(color: Color(hex: 0xbfe39f), location: 0.45),
-                               .init(color: Color(hex: 0x7fae62), location: 1)],
-                       center: UnitPoint(x: 0.5, y: 0.45), startRadius: 0, endRadius: radius)
+        RadialGradient(stops: [.init(color: Color(hex: 0xffffff), location: 0),
+                               .init(color: Color(hex: 0xf1ffd6), location: 0.22),
+                               .init(color: Color(hex: 0xa8e86a), location: 0.5),
+                               .init(color: Color(hex: 0x4f9a2c), location: 1)],
+                       center: UnitPoint(x: 0.5, y: 0.47), startRadius: 0, endRadius: radius)
+    }
+    static func amber(radius: CGFloat) -> RadialGradient {
+        RadialGradient(stops: [.init(color: Color(hex: 0xffffff), location: 0),
+                               .init(color: Color(hex: 0xfff3cf), location: 0.22),
+                               .init(color: Color(hex: 0xffc85a), location: 0.5),
+                               .init(color: Color(hex: 0xd18a1c), location: 1)],
+                       center: UnitPoint(x: 0.5, y: 0.47), startRadius: 0, endRadius: radius)
     }
 }
 

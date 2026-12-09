@@ -3,6 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
+    @ObservedObject private var sysVolume = SystemVolume.shared
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
     @EnvironmentObject var streams: StreamStore
@@ -87,6 +88,7 @@ struct ContentView: View {
             }
         )
         .onAppear {
+            player.volume = 1          // appens egen lydstyrke fuld; knappen styrer systemets volumen
             browser.library = library
             browser.player = player
             browser.video = video
@@ -123,7 +125,7 @@ struct ContentView: View {
             Spacer(minLength: 16)
             Group {
                 HStack(spacing: 4) {
-                    Knob(value: $player.volume, radius: 20, label: "volume", bigScale: false)
+                    Knob(value: $sysVolume.value, radius: 20, label: "volume", bigScale: false)
                         .frame(width: 92, height: 56)
                     Text("volume").font(Theme.font(11)).foregroundColor(Theme.text).fixedSize()
                 }
@@ -159,7 +161,7 @@ struct ContentView: View {
                     v ? video.play() : playOrStart()
                 },
                 ConsoleKeyItem(symbol: "pause.fill", label: "pause",
-                               glow: (v ? !video.isPlaying : player.state == .paused) ? .amber : .off) {
+                               glow: (v ? !video.isPlaying : player.state == .paused) ? .amberBlink : .off) {
                     if v { video.togglePause() }
                     else if player.state == .paused { player.resume() } else { player.pause() }
                 },

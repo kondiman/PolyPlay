@@ -573,7 +573,7 @@ private struct LCDMeterLayer: View, Equatable {
     var mode = 0        // 0 lcd · 1 farvede prikker · 2 farvede linjer
     var colors: LCDColors
 
-    static let green = Color(hex: 0x46eb5a), orange = Color(hex: 0xffa01e), red = Color(hex: 0xff2d23)
+    static let green = Color(hex: 0x9dff2e), orange = Color(hex: 0xffa400), red = Color(hex: 0xff2414)   // som rigtige lysdioder: gulgrøn, rav, rød
     /// blok 0-9 grøn, 10-11 orange, 12-13 rød
     static func zone(_ k: Int) -> Int { let b = k / 5; return b < 10 ? 0 : (b < 12 ? 1 : 2) }
 
@@ -601,6 +601,35 @@ private struct LCDMeterLayer: View, Equatable {
             // farvet: grøn → orange → rød, med peak der hænger
             var zones = [LCDDots(), LCDDots(), LCDDots()]
             let total = MPCDisplayView.vuBlocks * 5
+            if mode == 2 {
+                // linjer: 56 tynde lodrette streger jævnt hen over hele meteret (ingen bloksprings),
+                // de slukkede står svagt i deres egen farve
+                let n = 56
+                let x0 = LCDGrid.x(c0 + 2)
+                let span = LCDGrid.x(c0 + 2 + MPCDisplayView.vuBlocks - 1) + 5 * LCDGrid.dot - x0
+                var ghosts = [LCDDots(), LCDDots(), LCDDots()]
+                for (row, v, pk) in [(0, vuL, peakL), (1, vuR, peakR)] {
+                    let lit = Int((Double(v) / Double(total) * Double(n)).rounded())
+                    let pkl = Int((Double(pk) / Double(total) * Double(n)).rounded())
+                    for k in 0..<n {
+                        let z = Self.zone(k * total / n)
+                        let r = CGRect(x: x0 + CGFloat(k) / CGFloat(n) * span, y: LCDGrid.y(row),
+                                       width: 1.1, height: 6 * LCDGrid.dot + LCDGrid.dotSize)
+                        if k < lit || (pkl > 0 && (k == pkl - 1 || k == pkl - 2)) { zones[z].addRect(r) } else { ghosts[z].addRect(r) }
+                    }
+                }
+                for (i, c) in [Self.green, Self.orange, Self.red].enumerated() {
+                    ghosts[i].fill(ctx, c.opacity(0.12))
+                    if zones[i].rects.isEmpty { continue }
+                    let path = zones[i].path
+                    ctx.drawLayer { l in
+                        l.addFilter(.blur(radius: 1.8)); l.opacity = 0.6
+                        l.fill(path, with: .color(c))
+                    }
+                    zones[i].fill(ctx, c)
+                }
+                return
+            }
             for (row, n, pk) in [(0, vuL, peakL), (1, vuR, peakR)] {
                 for k in 0..<total where k < n || (pk > 0 && (k == pk - 1 || k == pk - 2)) {
                     let col = c0 + 2 + k / 5, rx = k % 5

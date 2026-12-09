@@ -13,10 +13,11 @@ extension Color {
 /// hvilket "apparat" appen er klædt som: nad er mørk front med lyse tekster
 enum Skin {
     static var isNAD: Bool { UserDefaults.standard.string(forKey: "displayStyle") == "nad" }
+    static var isDN: Bool { UserDefaults.standard.string(forKey: "displayStyle") == "dn" }
 }
 
 enum Theme {
-    static var text: Color { Skin.isNAD ? Color(hex: 0xe6e6e3) : Color(hex: 0x222321) }
+    static var text: Color { Skin.isNAD ? Color(hex: 0xe6e6e3) : Skin.isDN ? Color(hex: 0x141414) : Color(hex: 0x222321) }
     static var secondary: Color { Skin.isNAD ? Color(hex: 0xa9aaa7) : Color(hex: 0x4d4f4c) }
     static var line: Color { Skin.isNAD ? Color(hex: 0x252628) : Color(hex: 0xb9bbb8) }
     /// lyskanten under/til højre for linjer
@@ -26,6 +27,8 @@ enum Theme {
     static var front: LinearGradient {
         Skin.isNAD
             ? LinearGradient(colors: [Color(hex: 0x3f4042), Color(hex: 0x353638)], startPoint: .top, endPoint: .bottom)
+            : Skin.isDN
+            ? LinearGradient(colors: [Color(hex: 0xecebe6), Color(hex: 0xdddcd6)], startPoint: .top, endPoint: .bottom)
             : LinearGradient(colors: [Color(hex: 0xecedec), Color(hex: 0xdbdcda)], startPoint: .top, endPoint: .bottom)
     }
     static let knobSide = LinearGradient(stops: [.init(color: Color(hex: 0x8a8c8c), location: 0),

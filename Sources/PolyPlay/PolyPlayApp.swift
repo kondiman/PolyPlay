@@ -78,6 +78,10 @@ struct PolyPlayApp: App {
                     displayStyle = DisplayStyle.nad.rawValue
                 }
                 .keyboardShortcut("3", modifiers: .command)
+                Button((displayStyle == DisplayStyle.dn.rawValue ? "✓ " : "   ") + "pp-990r") {
+                    displayStyle = DisplayStyle.dn.rawValue
+                }
+                .keyboardShortcut("4", modifiers: .command)
             }
         }
     }

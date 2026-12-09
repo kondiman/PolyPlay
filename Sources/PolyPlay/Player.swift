@@ -254,7 +254,11 @@ final class Player: NSObject, ObservableObject {
     }
     @Published private(set) var errorText: String?
 
-    @Published var volume: Double = 0.7 {
+    /// "disk"-lampen: tidspunkt for sidste læsning af fil/cover
+    @Published var diskActivity = Date.distantPast
+    func touchDisk() { diskActivity = Date() }
+
+    @Published var volume: Double = 1.0 {
         didSet { applyVolume(); UserDefaults.standard.set(volume, forKey: "volume") }
     }
     @Published var balance: Double = 0.5 {
@@ -357,7 +361,15 @@ final class Player: NSObject, ObservableObject {
     func playAlbum(_ album: Album) {
         guard !album.tracks.isEmpty else { return }
         let first = shuffle ? album.tracks.randomElement()! : album.tracks[0]
-        play(first, queue: album.tracks)
+        // spin-up: fra stop går der et øjeblik, før lyden kommer – som en cd-afspiller der finder sporet
+        if state == .stopped {
+            touchDisk()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                MainActor.assumeIsolated { self?.play(first, queue: album.tracks) }
+            }
+        } else {
+            play(first, queue: album.tracks)
+        }
     }
 
     func playStream(_ item: StreamItem) {
@@ -408,8 +420,33 @@ final class Player: NSObject, ObservableObject {
 
     func pause() {
         guard state == .playing else { return }
-        if let p = avPlayer { p.pause() } else { node.pause() }
         state = .paused
+        // ultrakort fade, så pausen ikke klikker
+        fade(to: 0, over: 0.045) { [weak self] in
+            guard let self, self.state == .paused else { return }
+            if let p = self.avPlayer { p.pause() } else { self.node.pause() }
+            self.applyVolume()
+        }
+    }
+
+    private var fadeTimer: Timer?
+    private func fade(to target: Float, over dur: Double, done: @escaping () -> Void) {
+        fadeTimer?.invalidate()
+        let start = engine.mainMixerNode.outputVolume
+        let steps = 8
+        var i = 0
+        let t = Timer(timeInterval: dur / Double(steps), repeats: true) { [weak self] tm in
+            MainActor.assumeIsolated {
+                guard let self else { tm.invalidate(); return }
+                i += 1
+                let v = start + (target - start) * Float(i) / Float(steps)
+                self.engine.mainMixerNode.outputVolume = v
+                self.avPlayer?.volume = v
+                if i >= steps { tm.invalidate(); self.fadeTimer = nil; done() }
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        fadeTimer = t
     }
 
     func resume() {
@@ -418,9 +455,13 @@ final class Player: NSObject, ObservableObject {
             p.play()
         } else if file != nil {
             try? startEngine()
+            engine.mainMixerNode.outputVolume = 0
             node.play()
         } else { return }
         state = .playing
+        engine.mainMixerNode.outputVolume = 0
+        avPlayer?.volume = 0
+        fade(to: gain, over: 0.06) {}
     }
 
     func stop() {
@@ -480,6 +521,7 @@ final class Player: NSObject, ObservableObject {
     // MARK: intern
 
     private func load(_ track: Track, autoplay: Bool) {
+        touchDisk()
         stopAV()
         generation += 1
         node.stop()
@@ -817,6 +859,7 @@ final class Player: NSObject, ObservableObject {
         Task { [weak self] in
             var img = await Library.loadArtwork(for: t)
             // intet i filen eller mappen: hent fra nettet (Apples musikdatabase)
+            if img == nil { self?.touchDisk() }
             if img == nil, let data = await CoverFetcher.shared.cover(artist: t.artist, album: t.album) {
                 img = NSImage(data: data)
                 if img != nil { Player.saveCoverInFolder(data, folder: folder, album: t.album) }

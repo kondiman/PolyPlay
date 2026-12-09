@@ -6,11 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // dock-ikonet: play-tasten lyser grønt, så længe appen kører (slukket ikon i finder/dock når lukket)
-        if let url = Bundle.main.url(forResource: "AppIconLit", withExtension: "png"),
-           let img = NSImage(contentsOf: url) {
-            NSApp.applicationIconImage = img
-        }
+
         // beskyttelse: anti-tamper + (valgfri) enhedslås. Nægter den, lukkes appen.
         guard Protection.check() else {
             NSApp.terminate(nil)
@@ -53,6 +49,7 @@ struct PolyPlayApp: App {
     @StateObject private var browser = Browser()
     @StateObject private var video = VideoController()
     @AppStorage("displayStyle") private var displayStyle = DisplayStyle.classic.rawValue
+    @AppStorage("keyClicks") private var keyClicks = true
 
     var body: some Scene {
         WindowGroup("poly play") {
@@ -79,6 +76,8 @@ struct PolyPlayApp: App {
                     displayStyle = DisplayStyle.mpc.rawValue
                 }
                 .keyboardShortcut("2", modifiers: .command)
+                Divider()
+                Toggle("tasteklik", isOn: $keyClicks)
             }
         }
     }

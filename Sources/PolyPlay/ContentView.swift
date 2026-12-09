@@ -3,7 +3,6 @@ import AppKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @ObservedObject private var sysVolume = SystemVolume.shared
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
     @EnvironmentObject var streams: StreamStore
@@ -87,8 +86,10 @@ struct ContentView: View {
                 }
             }
         )
+        .onChange(of: player.state) { st in
+            DockIcon.update(playing: st == .playing, paused: st == .paused)
+        }
         .onAppear {
-            player.volume = 1          // appens egen lydstyrke fuld; knappen styrer systemets volumen
             browser.library = library
             browser.player = player
             browser.video = video
@@ -125,8 +126,8 @@ struct ContentView: View {
             Spacer(minLength: 16)
             Group {
                 HStack(spacing: 4) {
-                    Knob(value: $sysVolume.value, radius: 20, label: "volume", bigScale: false)
-                        .frame(width: 92, height: 56)
+                    Knob(value: $player.volume, radius: 20, label: "volume", bigScale: false)
+                        .frame(width: 72, height: 56)          // teksten tæt på, men fri af skalaprikkerne
                     Text("volume").font(Theme.font(11)).foregroundColor(Theme.text).fixedSize()
                 }
                 Spacer(minLength: 16)
@@ -153,7 +154,8 @@ struct ContentView: View {
             ContrastKnob(visible: displayStyle == DisplayStyle.mpc.rawValue && !v)
                 .frame(width: counterX - openBankWidth)
             KeyBank(items: [
-                ConsoleKeyItem(symbol: "backward.end.fill", label: v ? "−10 s" : "prev") {
+                ConsoleKeyItem(symbol: "backward.end.fill", label: v ? "−10 s" : "prev",
+                               hold: v ? nil : { spool(-$0) }) {
                     v ? video.skip(-10) : player.previous()
                 },
                 ConsoleKeyItem(symbol: "play.fill", label: "play",
@@ -168,7 +170,8 @@ struct ContentView: View {
                 ConsoleKeyItem(symbol: "stop.fill", label: "stop", flashRed: true) {
                     v ? video.close() : player.stop()
                 },
-                ConsoleKeyItem(symbol: "forward.end.fill", label: v ? "+10 s" : "next") {
+                ConsoleKeyItem(symbol: "forward.end.fill", label: v ? "+10 s" : "next",
+                               hold: v ? nil : { spool($0) }) {
                     v ? video.skip(10) : player.next()
                 }
             ])
@@ -194,6 +197,13 @@ struct ContentView: View {
     }
 
     /// "afspil" uden noget i gang: spil det markerede nummer eller album
+    /// hold ◀◀/▶▶ nede: spol i nummeret
+    private func spool(_ secs: Double) {
+        guard player.duration > 0, !player.isLive else { return }
+        let p = min(player.duration, max(0, player.meter.position + secs))
+        player.seek(toFraction: p / player.duration)
+    }
+
     private func playOrStart() {
         if player.hasSomething {
             player.playPressed()

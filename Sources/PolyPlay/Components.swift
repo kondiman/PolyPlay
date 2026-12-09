@@ -325,6 +325,8 @@ struct ConsoleKeyItem {
     var glow: KeyGlow = .off
     var flashRed = false        // stop: blinker kort rødt ved tryk
     var disabled = false
+    /// holdes tasten nede: kaldes gentagne gange med stigende fart (spoling)
+    var hold: ((Double) -> Void)? = nil
     var action: () -> Void
 }
 
@@ -368,9 +370,13 @@ struct KeyBank: View {
 private struct ConsoleKey: View {
     var item: ConsoleKeyItem
     @State private var flash = false
+    @State private var shownGlow: KeyGlow = .off
+    @State private var holdTimer: Timer?
+    @State private var held = false
 
     var body: some View {
         Button {
+            if held { held = false; return }          // tasten blev holdt (spolet): intet ekstra tryk
             if item.flashRed {
                 flash = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { flash = false }
@@ -379,11 +385,40 @@ private struct ConsoleKey: View {
         } label: {
             EmptyView()
         }
-        .buttonStyle(ConsoleKeyStyle(symbol: item.symbol, glow: flash ? .red : item.glow,
-                                     redWhilePressed: item.flashRed))
+        .buttonStyle(ConsoleKeyStyle(symbol: item.symbol, glow: flash ? .red : shownGlow,
+                                     redWhilePressed: item.flashRed,
+                                     onPress: { down in pressChanged(down) }))
+        // lyset tænder en anelse forsinket, som en rigtig pære
+        .onAppear { shownGlow = item.glow }
+        .onChange(of: item.glow) { g in
+            if g == .off { shownGlow = g }
+            else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { shownGlow = item.glow } }
+        }
         .disabled(item.disabled)
         .opacity(item.disabled ? 0.45 : 1)
         .accessibilityLabel(item.label)
+    }
+
+    private func pressChanged(_ down: Bool) {
+        if down {
+            KeyClick.play()
+            guard let hold = item.hold else { return }
+            let start = Date()
+            holdTimer?.invalidate()
+            // efter 0,4 s: spol, hurtigere jo længere tasten holdes
+            let t = Timer(timeInterval: 0.1, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    let el = Date().timeIntervalSince(start)
+                    guard el > 0.4 else { return }
+                    held = true
+                    hold(el < 1.5 ? 1 : el < 3 ? 3 : 8)     // sekunder pr. tik
+                }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            holdTimer = t
+        } else {
+            holdTimer?.invalidate(); holdTimer = nil
+        }
     }
 }
 
@@ -391,6 +426,7 @@ private struct ConsoleKeyStyle: ButtonStyle {
     var symbol: String
     var glow: KeyGlow
     var redWhilePressed: Bool
+    var onPress: (Bool) -> Void = { _ in }
 
     func makeBody(configuration: Configuration) -> some View {
         Group {
@@ -404,6 +440,7 @@ private struct ConsoleKeyStyle: ButtonStyle {
                 key(configuration, glow)
             }
         }
+        .onChange(of: configuration.isPressed) { onPress($0) }
     }
 
     private func key(_ configuration: Configuration, _ base: KeyGlow) -> some View {

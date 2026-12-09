@@ -272,8 +272,12 @@ struct MPCDisplayView: View {
                 .frame(height: Self.height * 0.42)
             cover.offset(x: 16, y: 16)
             GhostGrid(color: colors.ghost).equatable()
-            // faste tekster: tegnes kun om når de ændrer sig
+            // faste tekster: tegnes kun om når de ændrer sig. Den gamle tekst hænger et øjeblik
+            // efter (lcd-efterglød), mens den nye kommer frem
             LCDTextLayer(lines: staticLines, colors: colors).equatable()
+                .id(staticLines.map(\.text).joined(separator: "|"))
+                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.08)),
+                                        removal: .opacity.animation(.easeIn(duration: 0.18))))
             // lange stream-titler ruller tegn for tegn hen over de store felter
             if let roll = rollingTitle {
                 TimelineView(.periodic(from: Date(), by: Self.rollStep)) { tl in
@@ -308,13 +312,61 @@ struct MPCDisplayView: View {
                 .onTapGesture { vuMode = (vuMode + 1) % 3 }
             LCDProgressLayer(dots: progressDots, colors: colors).equatable()
             seekArea
+            diskLamp
+            if booting {
+                bootLayer
+            }
         }
         .frame(width: Self.width, height: Self.height, alignment: .topLeading)
         .clipShape(RoundedRectangle(cornerRadius: 4))
-        .onAppear { rollStart = Date() }
+        .onAppear {
+            rollStart = Date()
+            if bootStart == nil { bootStart = Date() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.bootLength + 0.05) { bootDone = true }
+        }
         .onChange(of: player.current) { _ in rollStart = Date() }      // nyt nummer: titlen ruller én gang
         .background(RoundedRectangle(cornerRadius: 5).fill(Color.white).offset(y: 1))
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(hex: 0x9a9c99), lineWidth: 1))
+    }
+
+    // MARK: opstart: "POLY PLAY V1.0 LOADING" med prikker der tæller op, som en mpc/sampler
+
+    static let bootLength = 0.9
+    @State private var bootStart: Date? = nil
+    @State private var bootDone = false
+    private var booting: Bool { !bootDone }
+
+    private var bootLayer: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 4).fill(colors.bg)
+            GhostGrid(color: colors.ghost).equatable()
+            TimelineView(.periodic(from: Date(), by: 0.15)) { tl in
+                let el = tl.date.timeIntervalSince(bootStart ?? tl.date)
+                let dots = String(repeating: ".", count: min(6, Int(el / 0.13)))
+                LCDTextLayer(lines: [LCDLine(col: Self.infoCol, row: 0, text: "POLY PLAY", big: true),
+                                     LCDLine(col: Self.infoCol, row: 3, text: "V1.0"),
+                                     LCDLine(col: Self.infoCol, row: 4, text: "LOADING" + dots)],
+                             colors: colors)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    // MARK: "DISK"-lampen: blinker mens en fil læses eller et cover hentes
+
+    private var diskLamp: some View {
+        let active = Date().timeIntervalSince(player.diskActivity) < 0.8
+        return Group {
+            if active {
+                TimelineView(.periodic(from: Date(), by: 0.09)) { tl in
+                    let on = Int(tl.date.timeIntervalSinceReferenceDate / 0.09) % 2 == 0
+                        && tl.date.timeIntervalSince(player.diskActivity) < 0.8
+                    LCDTextLayer(lines: on ? [LCDLine(col: Self.rightCol + 13, row: 6, text: "DISK")] : [],
+                                 colors: colors)
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     // MARK: indhold

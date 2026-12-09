@@ -30,7 +30,7 @@ strip -x "$APP/Contents/MacOS/PolyPlay" || true
 
 # licens + copyright med i appen
 mkdir -p "$APP/Contents/Resources"
-cp Resources/AppIconLit.png "$APP/Contents/Resources/AppIconLit.png"   # tændt play-tast, mens appen kører
+cp Resources/AppIconLit.png Resources/AppIconAmber.png Resources/AppIcon.png "$APP/Contents/Resources/"   # dock-ikonets tilstande
 mkdir -p "$APP/Contents/Resources/Legal"
 cp LICENSE.txt "$APP/Contents/Resources/Legal/LICENSE.txt"
 cp Resources/Legal/LGPL-2.1.txt "$APP/Contents/Resources/Legal/LGPL-2.1.txt" 2>/dev/null || true

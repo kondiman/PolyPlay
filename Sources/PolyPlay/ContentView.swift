@@ -22,7 +22,7 @@ struct ContentView: View {
     var body: some View {
         let base: AnyView = AnyView(framed)
         let withVisuals: AnyView = AnyView(base.overlay(visualsOverlay))
-        let withDock: AnyView = AnyView(withVisuals.onChange(of: player.state) { st in stateChanged(st) })
+        let withDock: AnyView = withVisuals
         let withAppear: AnyView = AnyView(withDock.onAppear { appeared() })
         let withArtists: AnyView = AnyView(withAppear.onChange(of: library.artists) { _ in browser.ensureSelection() })
         return withArtists.onChange(of: player.current) { t in currentChanged(t) }

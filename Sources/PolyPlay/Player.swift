@@ -236,7 +236,10 @@ final class Meter: ObservableObject {
 
 @MainActor
 final class Player: NSObject, ObservableObject {
-    @Published private(set) var state: PlayState = .stopped
+    @Published private(set) var state: PlayState = .stopped {
+        // ikonet følger med, også når vinduet er minimeret
+        didSet { if state != oldValue { DockIcon.update(playing: state == .playing, paused: state == .paused) } }
+    }
     @Published private(set) var source: Source = .library
     @Published private(set) var current: Track?
     @Published private(set) var currentStream: StreamItem?

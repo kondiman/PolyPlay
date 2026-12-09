@@ -391,7 +391,7 @@ private struct ConsoleKey: View {
         // lyset tænder en anelse forsinket, som en rigtig pære
         .onAppear { shownGlow = item.glow }
         .onChange(of: item.glow) { g in
-            if g == .off { shownGlow = g }
+            if g == .off || g == .amberBlink { shownGlow = g }      // pause: orange med det samme
             else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { shownGlow = g } }
         }
         .disabled(item.disabled)
@@ -432,8 +432,8 @@ private struct ConsoleKeyStyle: ButtonStyle {
         Group {
             if glow == .amberBlink {
                 // pause: blinker gult med 1 sekunds interval
-                TimelineView(.periodic(from: .now, by: 1)) { tl in
-                    let on = Int(tl.date.timeIntervalSinceReferenceDate) % 2 == 0
+                TimelineView(.periodic(from: DockIcon.blinkStart, by: DockIcon.blinkPeriod)) { tl in
+                    let on = DockIcon.blinkOn(tl.date.addingTimeInterval(0.02))
                     key(configuration, on ? .amber : .off)
                 }
             } else {

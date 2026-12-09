@@ -45,18 +45,21 @@ enum DockIcon {
     }
     private static let green = img("AppIconLit"), amber = img("AppIconAmber"), off = img("AppIcon")
     private static var blink: Timer?
+    /// fælles blinkrytme for pauseknappen og ikonet (tænder straks, skifter hvert 0.8 sek.)
+    static let blinkPeriod = 0.8
+    static var blinkStart = Date()
+    static func blinkOn(_ d: Date) -> Bool { Int(max(0, d.timeIntervalSince(blinkStart)) / blinkPeriod) % 2 == 0 }
 
     static func update(playing: Bool, paused: Bool) {
         blink?.invalidate(); blink = nil
         if playing {
             NSApp.applicationIconImage = green
         } else if paused {
-            var on = true
+            blinkStart = Date()
             NSApp.applicationIconImage = amber
-            let t = Timer(timeInterval: 1, repeats: true) { _ in
+            let t = Timer(timeInterval: blinkPeriod, repeats: true) { _ in
                 MainActor.assumeIsolated {
-                    on.toggle()
-                    NSApp.applicationIconImage = on ? amber : off
+                    NSApp.applicationIconImage = blinkOn(Date().addingTimeInterval(0.02)) ? amber : off
                 }
             }
             RunLoop.main.add(t, forMode: .common)

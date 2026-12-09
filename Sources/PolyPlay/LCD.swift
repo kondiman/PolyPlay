@@ -118,6 +118,7 @@ struct LCDGrid {
     /// de tre små tekstlinjer (3-5) får en prik ekstra luft imellem sig; linje 2 og 6 er tomme
     static func y(_ row: Int) -> CGFloat {
         y0 + CGFloat(row) * line + (row == 3 ? -dot : row == 5 ? dot : 0)
+            + (row >= 3 ? 8 : 0)
     }
 
     /// lille tekst: ét tegn pr. felt
@@ -152,6 +153,23 @@ struct LCDGrid {
             }
         }
     }
+
+    /// alle 5x7 prikker for n store tegn (de slukkede "ruder")
+    static func addBigGhost(_ p: inout LCDDots, chars n: Int, col: Int, row: Int) {
+        let pitch = bigPitch, size = bigDot
+        let ox0 = x(0) + ((x(col) - x(0)) / pitch).rounded() * pitch, oy = y(row) + 2.2
+        for i in 0..<n {
+            for ry in 0..<7 {
+                for rx in 0..<5 {
+                    p.addRect(CGRect(x: ox0 + CGFloat(i * 6 + rx) * pitch, y: oy + CGFloat(ry) * pitch,
+                                     width: size, height: size))
+                }
+            }
+        }
+    }
+
+    /// venstre kant af de store tegn (de ligger på et 4 px gitter)
+    static func bigX(_ col: Int) -> CGFloat { x(0) + ((x(col) - x(0)) / bigPitch).rounded() * bigPitch }
 
     static let bigPitch: CGFloat = 4
     static let bigDot: CGFloat = 3.36
@@ -314,11 +332,12 @@ struct MPCDisplayView: View {
                 .offset(x: LCDGrid.x(Self.rightCol), y: LCDGrid.y(0))
                 .onTapGesture { vuMode = (vuMode + 1) % 3 }
             LCDProgressLayer(dots: progressDots, colors: colors).equatable()
-            if showLegends { LCDLegends().equatable() }
             seekArea
             if booting {
                 bootLayer
             }
+            // de orange titler er trykt i glasset: de lyser fra start, og resten ruller på bagefter
+            if showLegends { LCDLegends().equatable() }
         }
         .frame(width: Self.width, height: Self.height, alignment: .topLeading)
         .clipShape(RoundedRectangle(cornerRadius: 4))
@@ -334,7 +353,8 @@ struct MPCDisplayView: View {
 
     // MARK: opstart: "POLY PLAY V1.0 LOADING" med prikker der tæller op, som en mpc/sampler
 
-    static let bootLength = 0.9
+    static let loadLength = 1.9          // "loading" står lidt længere
+    static let bootLength = 2.75        // derefter ruller tælleren på plads (lufthavnstavle), så kommer teksten
     @State private var bootStart: Date? = nil
     @State private var bootDone = false
     private var booting: Bool { !bootDone }
@@ -343,16 +363,33 @@ struct MPCDisplayView: View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 4).fill(colors.bg)
             GhostGrid(color: colors.ghost).equatable()
-            TimelineView(.periodic(from: Date(), by: 0.15)) { tl in
+            TimelineView(.periodic(from: Date(), by: 0.05)) { tl in
                 let el = tl.date.timeIntervalSince(bootStart ?? tl.date)
-                let dots = String(repeating: ".", count: min(6, Int(el / 0.13)))
-                LCDTextLayer(lines: [LCDLine(col: Self.infoCol, row: 0, text: "POLY PLAY", big: true),
-                                     LCDLine(col: Self.infoCol, row: 3, text: "V1.0"),
-                                     LCDLine(col: Self.infoCol, row: 4, text: "LOADING" + dots)],
-                             colors: colors)
+                if el < Self.loadLength {
+                    let dots = String(repeating: ".", count: min(6, Int(el / 0.22)))
+                    LCDTextLayer(lines: [LCDLine(col: Self.infoCol, row: 0, text: "POLY PLAY", big: true),
+                                         LCDLine(col: Self.infoCol, row: 3, text: "V1.0"),
+                                         LCDLine(col: Self.infoCol, row: 4, text: "LOADING" + dots)],
+                                 colors: colors)
+                } else {
+                    LCDTextLayer(lines: [LCDLine(col: Self.leftCol, row: 0,
+                                                 text: Self.flap(LCDFont.fit(formatTime(meter.position), 7),
+                                                                 el - Self.loadLength),
+                                                 big: true)],
+                                 colors: colors)
+                }
             }
         }
         .allowsHitTesting(false)
+    }
+
+    /// lufthavnstavle: hvert tegn bladrer gennem cifre og falder på plads et ad gangen
+    static func flap(_ target: String, _ t: Double) -> String {
+        let tick = Int(t / 0.05)
+        return String(target.enumerated().map { i, ch in
+            if ch == " " || ch == ":" || t >= 0.12 + Double(i) * 0.13 { return ch }
+            return Character(String((tick * 7 + i * 3) % 10))
+        })
     }
 
     // MARK: "DISK"-lampen: blinker mens en fil læses eller et cover hentes
@@ -725,7 +762,7 @@ private struct LCDProgressLayer: View, Equatable {
             var p = LCDDots()
             for k in 0..<max(0, min(LCDGrid.cols * 5, dots)) {
                 let col = k / 5, rx = k % 5
-                for ry in 5...6 {
+                for ry in 3...6 {
                     p.addRect(CGRect(x: LCDGrid.x(col) + CGFloat(rx) * LCDGrid.dot,
                                      y: LCDGrid.y(LCDGrid.rows - 1) + CGFloat(ry) * LCDGrid.dot,
                                      width: LCDGrid.dotSize, height: LCDGrid.dotSize))
@@ -743,15 +780,21 @@ private struct GhostGrid: View, Equatable {
     var body: some View {
         Canvas { ctx, _ in
             var p = LCDDots()
-            for row in 0..<(LCDGrid.rows - 1) {
-                for col in 0..<LCDGrid.cols {
-                    if row < 2 && col < 45 { continue }   // under den store tekst
+            // kun de aktive felter har ruder; tomme rækker (2 og 6) og mellemrummene
+            // mellem sektionerne står mørke, så man kan se at de ikke er i brug
+            let gaps: Set<Int> = [14, 15, 44]
+            for row in [0, 1, 3, 4, 5] {
+                for col in 0..<LCDGrid.cols where !gaps.contains(col) {
+                    if row < 2 && col < MPCDisplayView.rightCol { continue }   // her ligger de store tegn
                     for ry in 0..<7 { LCDGrid.addDotRow(&p, col: col, row: row, ry: ry) }
                 }
             }
+            // ruder bag de store tegn: tæller og titel
+            LCDGrid.addBigGhost(&p, chars: 7, col: MPCDisplayView.leftCol, row: 0)
+            LCDGrid.addBigGhost(&p, chars: MPCDisplayView.titleChars, col: MPCDisplayView.infoCol, row: 0)
             // track-barens spor
             for col in 0..<LCDGrid.cols {
-                for ry in 5...6 { LCDGrid.addDotRow(&p, col: col, row: LCDGrid.rows - 1, ry: ry) }
+                for ry in 3...6 { LCDGrid.addDotRow(&p, col: col, row: LCDGrid.rows - 1, ry: ry) }
             }
             p.fill(ctx, color)
         }
@@ -768,28 +811,28 @@ private struct LCDLegends: View, Equatable {
                                          (0.71, "-3"), (0.79, "0"), (0.86, "+3"), (1, "OVER")]
 
     var body: some View {
-        let top = LCDGrid.y0 - 9.5
-        let mid = LCDGrid.y(3) - 9
+        let top = LCDGrid.y0 - 12
+        let mid = LCDGrid.y(3) - 11.5
         let c = MPCDisplayView.rightCol
         let vu0 = LCDGrid.x(c + 2)
         let span = 14 * LCDGrid.cell - LCDGrid.cell + 5 * LCDGrid.dot
         ZStack(alignment: .topLeading) {
-            label("MIN  SEC", LCDGrid.x(MPCDisplayView.leftCol), top)
-            label("TITLE", LCDGrid.x(MPCDisplayView.infoCol), top)
-            label("dB", LCDGrid.x(c) - 4, top)
+            label("MIN  SEC", LCDGrid.bigX(MPCDisplayView.leftCol), top)
+            label("TITLE", LCDGrid.bigX(MPCDisplayView.infoCol), top)
+            label("dB", LCDGrid.x(c), top)
             ForEach(Self.db, id: \.1) { f, t in
                 let x = vu0 + CGFloat(f) * span
-                Text(t).font(.system(size: 5.6, weight: .bold))
+                Text(t).font(.system(size: 6.8, weight: .bold))
                     .fixedSize()
                     .frame(width: 30)
                     .offset(x: x - 15, y: top)
-                Rectangle().frame(width: 0.6, height: 1.8)
-                    .offset(x: x, y: top + 6.5)
+                Rectangle().frame(width: 0.6, height: 2)
+                    .offset(x: x, y: top + 8.2)
             }
             label("TOTAL   REMAIN", LCDGrid.x(MPCDisplayView.leftCol), mid)
             label("ARTIST / ALBUM", LCDGrid.x(MPCDisplayView.infoCol), mid)
             label("FORMAT", LCDGrid.x(c), mid)
-            label("TRACK", LCDGrid.x(MPCDisplayView.leftCol), LCDGrid.y(7) - 9)
+            label("TRACK", LCDGrid.x(MPCDisplayView.leftCol), LCDGrid.y(7) - 6)
         }
         .foregroundColor(Self.orange)
         .shadow(color: Self.orange.opacity(0.6), radius: 1.5)
@@ -797,6 +840,7 @@ private struct LCDLegends: View, Equatable {
     }
 
     private func label(_ t: String, _ x: CGFloat, _ y: CGFloat) -> some View {
-        Text(t).font(.system(size: 5.6, weight: .bold)).fixedSize().offset(x: x, y: y)
+        // en anelse til venstre, så bogstavets kant (ikke tekstfeltets) flugter med prikkerne
+        Text(t).font(.system(size: 6.8, weight: .bold)).fixedSize().offset(x: x - 0.6, y: y)
     }
 }

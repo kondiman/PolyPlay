@@ -12,8 +12,8 @@ extension Color {
 
 /// hvilket "apparat" appen er klædt som: nad er mørk front med lyse tekster
 enum Skin {
-    static var isNAD: Bool { UserDefaults.standard.string(forKey: "displayStyle") == "nad" }
-    static var isDN: Bool { UserDefaults.standard.string(forKey: "displayStyle") == "dn" }
+    static let isNAD = false
+    static let isDN = false
 }
 
 enum Theme {

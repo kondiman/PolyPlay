@@ -108,7 +108,7 @@ struct LCDGrid {
     static let cols = 64
     static let rows = 8                 // linje 7 = track-bar
     static let x0: CGFloat = 188        // flugter så VU starter under "favourite streams"
-    static let y0: CGFloat = 26
+    static let y0: CGFloat = 30
     static let cell: CGFloat = 10.8     // 6 prikker à 1.8
     static let line: CGFloat = 16.2     // 7 prikker + 2 prikkers luft
     static let dot: CGFloat = 1.8
@@ -140,7 +140,7 @@ struct LCDGrid {
     static func addBigText(_ p: inout LCDDots, _ s: String, col: Int, row: Int) {
         let pitch = bigPitch, size = bigDot
         // de store tegn ligger på blokkens eget gitter (4 px), så de flugter med blokkens prikker
-        let ox0 = x(0) + ((x(col) - x(0)) / pitch).rounded() * pitch, oy = y(row) + 2.2
+        let ox0 = x(col), oy = bigY(row)
         for (i, ch) in s.enumerated() {
             guard let g = LCDFont.glyphs[ch] else { continue }
             for ry in 0..<7 {
@@ -157,7 +157,7 @@ struct LCDGrid {
     /// alle 5x7 prikker for n store tegn (de slukkede "ruder")
     static func addBigGhost(_ p: inout LCDDots, chars n: Int, col: Int, row: Int) {
         let pitch = bigPitch, size = bigDot
-        let ox0 = x(0) + ((x(col) - x(0)) / pitch).rounded() * pitch, oy = y(row) + 2.2
+        let ox0 = x(col), oy = bigY(row)
         for i in 0..<n {
             for ry in 0..<7 {
                 for rx in 0..<5 {
@@ -169,7 +169,9 @@ struct LCDGrid {
     }
 
     /// venstre kant af de store tegn (de ligger på et 4 px gitter)
-    static func bigX(_ col: Int) -> CGFloat { x(0) + ((x(col) - x(0)) / bigPitch).rounded() * bigPitch }
+    static func bigX(_ col: Int) -> CGFloat { x(col) }
+    /// de store tegn står midt i højden på de to linjer, de fylder (samme top og bund som vu-meteret)
+    static func bigY(_ row: Int) -> CGFloat { y(row) + 0.6 }
 
     static let bigPitch: CGFloat = 4
     static let bigDot: CGFloat = 3.36
@@ -811,8 +813,8 @@ private struct LCDLegends: View, Equatable {
                                          (0.71, "-3"), (0.79, "0"), (0.86, "+3"), (1, "OVER")]
 
     var body: some View {
-        let top = LCDGrid.y0 - 12
-        let mid = LCDGrid.y(3) - 11.5
+        let top = LCDGrid.bigY(0) - 14.2      // samme afstand ned til teksten i alle sektioner
+        let mid = LCDGrid.y(3) - 14.2
         let c = MPCDisplayView.rightCol
         let vu0 = LCDGrid.x(c + 2)
         let span = 14 * LCDGrid.cell - LCDGrid.cell + 5 * LCDGrid.dot
@@ -827,12 +829,12 @@ private struct LCDLegends: View, Equatable {
                     .frame(width: 30)
                     .offset(x: x - 15, y: top)
                 Rectangle().frame(width: 0.6, height: 2)
-                    .offset(x: x, y: top + 8.2)
+                    .offset(x: x, y: top + 8.6)
             }
             label("TOTAL   REMAIN", LCDGrid.x(MPCDisplayView.leftCol), mid)
             label("ARTIST / ALBUM", LCDGrid.x(MPCDisplayView.infoCol), mid)
             label("FORMAT", LCDGrid.x(c), mid)
-            label("TRACK", LCDGrid.x(MPCDisplayView.leftCol), LCDGrid.y(7) - 6)
+            label("TRACK", LCDGrid.x(MPCDisplayView.leftCol), LCDGrid.y(7) + 3 * LCDGrid.dot - 14.2)
         }
         .foregroundColor(Self.orange)
         .shadow(color: Self.orange.opacity(0.6), radius: 1.5)

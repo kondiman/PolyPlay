@@ -252,7 +252,7 @@ struct ContrastKnob: View {
                     }
                     Divider()
                     Button((keyClicks ? "✓ " : "   ") + "tasteklik") { keyClicks.toggle() }
-                    Button("overlay " + (legends ? "on" : "off")) { legends.toggle() }
+                    Button((legends ? "✓ " : "   ") + "overlay") { legends.toggle() }
                 }
             Text("contrast")
                 .font(Theme.font(11))

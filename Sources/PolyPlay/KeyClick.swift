@@ -5,31 +5,37 @@ import AppKit
 @MainActor
 enum KeyClick {
     private static var player: AVAudioPlayer? = {
-        // syntetiseret gummiknap: blødt anslag, dump lav "thup" og lidt dæmpet friktion – ingen lydfil
-        let sr = 44100.0, n = Int(sr * 0.045)
-        var pcm = [Int16](repeating: 0, count: n)
+        // syntetiseret: kort, nedpitchet klik (falder fra 300 til 70 Hz på få ms) – ingen lydfil
+        let sr = 44100.0, n = Int(sr * 0.005), k = 700.0
+        var buf = [Double](repeating: 0, count: n)
         var seed: UInt32 = 12345
-        var lp = 0.0
+        var lp = 0.0, phase = 0.0, peak = 1e-9
         for i in 0..<n {
             seed = seed &* 1664525 &+ 1013904223
             let noise = Double(Int32(bitPattern: seed)) / Double(Int32.max)
-            lp += (noise - lp) * 0.08                          // mørk, dæmpet støj (gummi, ikke plastik)
+            lp += (noise - lp) * 0.08
             let t = Double(i) / sr
-            let attack = min(1, t / 0.003)                     // ingen skarp kant i starten
-            let thup = sin(2 * .pi * (150 + 90 * exp(-t * 60)) * t) * exp(-t * 110)
-            let rub = lp * 2.2 * exp(-t * 260)
-            let v = (thup * 0.9 + rub) * attack
-            pcm[i] = Int16(max(-1, min(1, v)) * 14000)
+            let f = 45 + (160 - 45) * exp(-t * k * 2.5)        // mørk: fra 160 ned mod 45 Hz
+            phase += 2 * .pi * f / sr
+            // halen tones helt ned til nul (ingen klik når lyden slutter)
+            let x = Double(i) / Double(n)
+            let tail = x < 0.4 ? 1 : pow(cos((x - 0.4) / 0.6 * .pi / 2), 2)
+            let env = min(1, t / 0.0004) * exp(-t * k) * tail
+            buf[i] = sin(phase) * env + lp * exp(-t * k * 3) * 0.08
+            peak = max(peak, abs(buf[i]))
         }
+        // lidt stilhed bagefter, så lyden ikke klippes af
+        let pcm = buf.map { Int16($0 / peak * 0.8 * 32767) } + [Int16](repeating: 0, count: 600)
+        let total = pcm.count
         var d = Data()
         func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
         func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
-        d.append("RIFF".data(using: .ascii)!); u32(UInt32(36 + n * 2)); d.append("WAVEfmt ".data(using: .ascii)!)
+        d.append("RIFF".data(using: .ascii)!); u32(UInt32(36 + total * 2)); d.append("WAVEfmt ".data(using: .ascii)!)
         u32(16); u16(1); u16(1); u32(UInt32(sr)); u32(UInt32(sr) * 2); u16(2); u16(16)
-        d.append("data".data(using: .ascii)!); u32(UInt32(n * 2))
+        d.append("data".data(using: .ascii)!); u32(UInt32(total * 2))
         pcm.withUnsafeBytes { d.append(contentsOf: $0) }
         let p = try? AVAudioPlayer(data: d)
-        p?.volume = 0.5
+        p?.volume = 0.0375
         p?.prepareToPlay()
         return p
     }()

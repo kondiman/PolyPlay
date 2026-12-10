@@ -241,6 +241,12 @@ final class Player: NSObject, ObservableObject {
         didSet { if state != oldValue { DockIcon.update(playing: state == .playing, paused: state == .paused) } }
     }
     @Published private(set) var source: Source = .library
+    /// nøgle til farveforløbet når der ikke er et cover: streamens adresse eller albummet
+    var gradientKey: String {
+        if isLive { return currentStream?.url ?? "" }
+        guard let t = current else { return "" }
+        return t.artist + "|" + t.album
+    }
     @Published private(set) var current: Track?
     @Published private(set) var currentStream: StreamItem?
     let meter = Meter()
@@ -436,13 +442,14 @@ final class Player: NSObject, ObservableObject {
     private func fade(to target: Float, over dur: Double, done: @escaping () -> Void) {
         fadeTimer?.invalidate()
         let start = engine.mainMixerNode.outputVolume
-        let steps = 8
+        let steps = max(8, Int(dur / 0.008))
         var i = 0
         let t = Timer(timeInterval: dur / Double(steps), repeats: true) { [weak self] tm in
             MainActor.assumeIsolated {
                 guard let self else { tm.invalidate(); return }
                 i += 1
-                let v = start + (target - start) * Float(i) / Float(steps)
+                let x = Float(i) / Float(steps)
+                let v = start + (target - start) * x * x * (3 - 2 * x)          // blød s-kurve
                 self.engine.mainMixerNode.outputVolume = v
                 self.avPlayer?.volume = v
                 if i >= steps { tm.invalidate(); self.fadeTimer = nil; done() }
@@ -464,7 +471,7 @@ final class Player: NSObject, ObservableObject {
         state = .playing
         engine.mainMixerNode.outputVolume = 0
         avPlayer?.volume = 0
-        fade(to: gain, over: 0.06) {}
+        fade(to: gain, over: 0.35) {}                   // blød start efter pause
     }
 
     func stop() {

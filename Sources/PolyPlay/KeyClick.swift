@@ -5,17 +5,21 @@ import AppKit
 @MainActor
 enum KeyClick {
     private static var player: AVAudioPlayer? = {
-        // syntetiseret: 7 ms dæmpet støjstød + lav "tock" – ingen lydfil
-        let sr = 44100.0, n = Int(sr * 0.022)
+        // syntetiseret gummiknap: blødt anslag, dump lav "thup" og lidt dæmpet friktion – ingen lydfil
+        let sr = 44100.0, n = Int(sr * 0.045)
         var pcm = [Int16](repeating: 0, count: n)
         var seed: UInt32 = 12345
+        var lp = 0.0
         for i in 0..<n {
             seed = seed &* 1664525 &+ 1013904223
             let noise = Double(Int32(bitPattern: seed)) / Double(Int32.max)
+            lp += (noise - lp) * 0.08                          // mørk, dæmpet støj (gummi, ikke plastik)
             let t = Double(i) / sr
-            let env = exp(-t * 900)
-            let tock = sin(2 * .pi * 1800 * t) * exp(-t * 400) * 0.5
-            pcm[i] = Int16(max(-1, min(1, (noise * 0.6 + tock) * env)) * 9000)
+            let attack = min(1, t / 0.003)                     // ingen skarp kant i starten
+            let thup = sin(2 * .pi * (150 + 90 * exp(-t * 60)) * t) * exp(-t * 110)
+            let rub = lp * 2.2 * exp(-t * 260)
+            let v = (thup * 0.9 + rub) * attack
+            pcm[i] = Int16(max(-1, min(1, v)) * 14000)
         }
         var d = Data()
         func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
@@ -25,7 +29,7 @@ enum KeyClick {
         d.append("data".data(using: .ascii)!); u32(UInt32(n * 2))
         pcm.withUnsafeBytes { d.append(contentsOf: $0) }
         let p = try? AVAudioPlayer(data: d)
-        p?.volume = 0.35
+        p?.volume = 0.5
         p?.prepareToPlay()
         return p
     }()

@@ -48,9 +48,6 @@ struct PolyPlayApp: App {
     @StateObject private var streams = StreamStore()
     @StateObject private var browser = Browser()
     @StateObject private var video = VideoController()
-    @AppStorage("displayStyle") private var displayStyle = DisplayStyle.classic.rawValue
-    @AppStorage("keyClicks") private var keyClicks = true
-    @AppStorage("lcdLegends") private var lcdLegends = false
 
     var body: some Scene {
         WindowGroup("poly play") {
@@ -67,19 +64,6 @@ struct PolyPlayApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("choose music folder …") { library.chooseFolder() }
                     .keyboardShortcut("o", modifiers: .command)
-            }
-            CommandMenu("display") {
-                Button((displayStyle == DisplayStyle.classic.rawValue ? "✓ " : "   ") + "classic") {
-                    displayStyle = DisplayStyle.classic.rawValue
-                }
-                .keyboardShortcut("1", modifiers: .command)
-                Button((displayStyle == DisplayStyle.mpc.rawValue ? "✓ " : "   ") + "mpc") {
-                    displayStyle = DisplayStyle.mpc.rawValue
-                }
-                .keyboardShortcut("2", modifiers: .command)
-                Divider()
-                Toggle("tasteklik", isOn: $keyClicks)
-                Toggle("orange titler i mpc-display", isOn: $lcdLegends)
             }
         }
     }

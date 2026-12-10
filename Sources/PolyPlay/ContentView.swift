@@ -9,7 +9,7 @@ struct ContentView: View {
     @EnvironmentObject var video: VideoController
     @ObservedObject var browser: Browser
     /// classic (grønt display med eq) eller mpc (lcd) – vælges i menuen display
-    @AppStorage("displayStyle") private var displayStyle = DisplayStyle.classic.rawValue
+    private let displayStyle = DisplayStyle.mpc.rawValue   // kun mpc
     @ObservedObject private var visuals = VisualsController.shared
 
     /// displayets bredde, og højden når en film vises (filmens format, højst 16:9)
@@ -91,11 +91,7 @@ struct ContentView: View {
             } else {
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle(text: "player")
-                    if displayStyle == DisplayStyle.mpc.rawValue {
-                        MPCDisplayView(meter: player.meter)
-                    } else {
-                        ClassicDisplayView(meter: player.meter)
-                    }
+                    MPCDisplayView(meter: player.meter)
                 }
                 .transition(.opacity)
             }
@@ -240,6 +236,8 @@ struct ContrastKnob: View {
     var visible: Bool
     @AppStorage("lcdContrast") private var contrast = 0.6
     @AppStorage("lcdColor") private var lcdColor = LCDPalette.green.rawValue
+    @AppStorage("lcdLegends") private var legends = true
+    @AppStorage("keyClicks") private var keyClicks = true
 
     var body: some View {
         VStack(spacing: 10) {
@@ -252,6 +250,9 @@ struct ContrastKnob: View {
                     ForEach(LCDPalette.allCases, id: \.self) { p in
                         Button((p.rawValue == lcdColor ? "✓ " : "   ") + name(p)) { lcdColor = p.rawValue }
                     }
+                    Divider()
+                    Button((keyClicks ? "✓ " : "   ") + "tasteklik") { keyClicks.toggle() }
+                    Button("overlay " + (legends ? "on" : "off")) { legends.toggle() }
                 }
             Text("contrast")
                 .font(Theme.font(11))

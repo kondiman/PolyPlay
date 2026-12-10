@@ -273,7 +273,7 @@ struct MPCDisplayView: View {
     @ObservedObject var meter: Meter
     @AppStorage("lcdColor") private var lcdColor = LCDPalette.green.rawValue
     @AppStorage("lcdContrast") private var lcdContrast = 0.6
-    @AppStorage("lcdLegends") private var showLegends = false
+    @AppStorage("lcdLegends") private var showLegends = true
     @AppStorage("mpcVUMode") private var vuMode = 0      // 0 lcd · 1 farvede prikker · 2 farvede linjer
 
     static let width: CGFloat = PolyPlayApp.size.width - 56
@@ -345,8 +345,11 @@ struct MPCDisplayView: View {
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .onAppear {
             rollStart = Date()
-            if bootStart == nil { bootStart = Date() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.bootLength + 0.05) { bootDone = true }
+            if !Self.hasBooted {
+                Self.hasBooted = true
+                if bootStart == nil { bootStart = Date() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.bootLength + 0.05) { bootDone = true }
+            }
         }
         .onChange(of: player.current) { _ in rollStart = Date() }      // nyt nummer: titlen ruller én gang
         .background(RoundedRectangle(cornerRadius: 5).fill(Color.white).offset(y: 1))
@@ -358,7 +361,9 @@ struct MPCDisplayView: View {
     static let loadLength = 1.9          // "loading" står lidt længere
     static let bootLength = 2.75        // derefter ruller tælleren på plads (lufthavnstavle), så kommer teksten
     @State private var bootStart: Date? = nil
-    @State private var bootDone = false
+    @State private var bootDone = MPCDisplayView.hasBooted
+    /// opstartsbilledet vises kun første gang programmet starter (ikke når vinduet åbnes igen)
+    static var hasBooted = false
     private var booting: Bool { !bootDone }
 
     private var bootLayer: some View {
@@ -565,17 +570,11 @@ struct MPCDisplayView: View {
                     .aspectRatio(contentMode: .fill)
                     .frame(width: 148, height: 148)
                     .clipShape(RoundedRectangle(cornerRadius: 2))
-            } else if player.isLive {
-                // stream uden cover: stille, flydende farveforløb
-                StreamGradientView(key: player.currentStream?.url ?? "")
+            } else {
+                // stream eller album uden cover: stille, flydende farveforløb (eget forløb pr. album/stream)
+                StreamGradientView(key: player.gradientKey)
                     .frame(width: 148, height: 148)
                     .clipShape(RoundedRectangle(cornerRadius: 2))
-            } else {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(LinearGradient(colors: [Color(hex: 0x3a3c3f), Color(hex: 0x141516)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 148, height: 148)
-                Circle().fill(Color.white.opacity(0.18)).frame(width: 64, height: 64).offset(x: 18, y: -11)
             }
         }
         .frame(width: 150, height: 150)
@@ -819,7 +818,7 @@ private struct LCDLegends: View, Equatable {
         let vu0 = LCDGrid.x(c + 2)
         let span = 14 * LCDGrid.cell - LCDGrid.cell + 5 * LCDGrid.dot
         ZStack(alignment: .topLeading) {
-            label("MIN  SEC", LCDGrid.bigX(MPCDisplayView.leftCol), top)
+            label("MIN : SEC", LCDGrid.bigX(MPCDisplayView.leftCol), top)
             label("TITLE", LCDGrid.bigX(MPCDisplayView.infoCol), top)
             label("dB", LCDGrid.x(c), top)
             ForEach(Self.db, id: \.1) { f, t in
@@ -831,7 +830,7 @@ private struct LCDLegends: View, Equatable {
                 Rectangle().frame(width: 0.6, height: 2)
                     .offset(x: x, y: top + 8.6)
             }
-            label("TOTAL   REMAIN", LCDGrid.x(MPCDisplayView.leftCol), mid)
+            label("TOTAL / REMAIN", LCDGrid.x(MPCDisplayView.leftCol), mid)
             label("ARTIST / ALBUM", LCDGrid.x(MPCDisplayView.infoCol), mid)
             label("FORMAT", LCDGrid.x(c), mid)
             label("TRACK", LCDGrid.x(MPCDisplayView.leftCol), LCDGrid.y(7) + 3 * LCDGrid.dot - 14.2)

@@ -183,14 +183,18 @@ final class Browser: ObservableObject {
 
     /// Et tryk: 5 sek. Holdes tasten nede: 10 sek ad gangen, ca. 6 gange i sekundet.
     private var lastSeekRepeat = Date.distantPast
+    private var seekHeldSince = Date()
     private func seekKey(_ e: NSEvent, _ dir: Double, _ apply: (Double) -> Void) {
         let now = Date()
         if e.isARepeat {
-            guard now.timeIntervalSince(lastSeekRepeat) >= 0.16 else { return }
+            // holdt nede: hurtigere og hurtigere, som ◀◀/▶▶ på afspilleren
+            guard now.timeIntervalSince(lastSeekRepeat) >= 0.1 else { return }
             lastSeekRepeat = now
-            apply(dir * 10)
+            let held = now.timeIntervalSince(seekHeldSince)
+            apply(dir * (held < 1.2 ? 1 : held < 3 ? 3 : 8))
         } else {
             lastSeekRepeat = now
+            seekHeldSince = now
             apply(dir * 5)
         }
     }

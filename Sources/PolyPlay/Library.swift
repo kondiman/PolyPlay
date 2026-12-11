@@ -20,6 +20,28 @@ struct Album: Identifiable, Hashable {
     let artist: String
     let folder: URL
     let tracks: [Track]
+
+    /// årgang: fra tags, ellers slået op på nettet (gemt), 0 hvis ukendt
+    var year: Int {
+        let t = tagYear
+        return t > 0 ? t : (AlbumYears.cached(artist, name) ?? 0)
+    }
+
+    /// årgang fra filernes tags (den hyppigste blandt numrene), 0 hvis ingen
+    var tagYear: Int {
+        var count: [Int: Int] = [:]
+        for t in tracks { if let y = Int(t.year.prefix(4)), y > 1800 { count[y, default: 0] += 1 } }
+        return count.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }?.key ?? 0
+    }
+}
+
+extension Album {
+    /// ældste først; albums uden årgang til sidst, i alfabetisk rækkefølge
+    static func byYear(_ a: Album, _ b: Album) -> Bool {
+        let ya = a.year, yb = b.year
+        if ya != yb { return ya == 0 ? false : yb == 0 ? true : ya < yb }
+        return a.name.localizedStandardCompare(b.name) == .orderedAscending
+    }
 }
 
 struct Artist: Identifiable, Hashable {
@@ -51,6 +73,17 @@ final class Library: ObservableObject {
     nonisolated static let supported: Set<String> = ["mp3", "mp4", "m4a", "wav", "aif", "aiff", "aac", "flac"]
 
     @Published private(set) var artists: [Artist] = []
+    private var yearTask: Task<Void, Never>?
+
+    /// albums uden årgang i tags: slå op (én gang pr. album) og sortér igen
+    private func fillYears() {
+        yearTask?.cancel()
+        let all = artists.flatMap(\.albums)
+        yearTask = Task { [weak self] in
+            guard await AlbumYears.fill(all), let self, !Task.isCancelled else { return }
+            self.artists = self.artists.map { Artist(name: $0.name, albums: $0.albums.sorted(by: Album.byYear)) }
+        }
+    }
     @Published private(set) var folder: URL?
     /// kun true ved allerførste indlæsning af en mappe (uden huskede data)
     @Published private(set) var isScanning = false
@@ -156,6 +189,7 @@ final class Library: ObservableObject {
                 self.artists = built
             }
             self.isScanning = false
+            self.fillYears()
         }
     }
 
@@ -339,7 +373,7 @@ final class Library: ObservableObject {
         let byArtist = Dictionary(grouping: albums) { $0.artist.lowercased() }
         return byArtist.values.map { als in
             Artist(name: als[0].artist,
-                   albums: als.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+                   albums: als.sorted(by: Album.byYear))
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }

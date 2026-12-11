@@ -11,6 +11,21 @@ enum AlbumYears {
         (artist + "|" + album).lowercased().trimmingCharacters(in: .whitespaces)
     }
 
+    /// årgang skrevet i mappe- eller albumnavnet, fx "Album (1998)" eller "1998 - Album"
+    static func yearIn(_ s: String) -> Int? {
+        guard let r = s.range(of: #"(?<!\d)(19[0-9]{2}|20[0-9]{2})(?!\d)"#, options: .regularExpression),
+              let y = Int(s[r]), y <= Calendar.current.component(.year, from: Date()) else { return nil }
+        return y
+    }
+
+    /// navnet uden parenteser, klammer og årstal ("Album (Deluxe) [FLAC] 1998" -> "Album")
+    static func clean(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: #"[\(\[\{][^\)\]\}]*[\)\]\}]"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"(?<!\d)(19|20)\d{2}(?!\d)"#, with: " ", options: .regularExpression)
+        t = t.trimmingCharacters(in: CharacterSet(charactersIn: " -_.·"))
+        return t.isEmpty ? s : t
+    }
+
     /// nil = ikke slået op endnu, 0 = ikke fundet
     static func cached(_ artist: String, _ album: String) -> Int? {
         lock.lock(); defer { lock.unlock() }
@@ -26,16 +41,28 @@ enum AlbumYears {
     }
 
     /// slå de manglende op, ét ad gangen og roligt; returnerer true hvis noget blev fundet
-    static func fill(_ albums: [Album]) async -> Bool {
+    static func fill(_ albums: [Album], progress: @escaping () async -> Void) async -> Bool {
         let ignored: Set<String> = ["unknown artist", "loose tracks", "ukendt kunstner", "løse numre", ""]
         var found = false
-        for al in albums where al.tagYear == 0 && cached(al.artist, al.name) == nil {
-            if Task.isCancelled { break }
-            guard !ignored.contains(al.name.lowercased()) else { store(al.artist, al.name, 0); continue }
-            guard let y = await lookup(artist: al.artist, album: al.name) else { continue }   // netfejl: prøv igen senere
-            store(al.artist, al.name, y)
-            if y > 0 { found = true }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+        let todo = albums.filter { $0.year == 0 && cached($0.artist, $0.name) == nil }
+        var failures = 0
+        var i = 0
+        while i < todo.count, !Task.isCancelled {
+            let al = todo[i]
+            if ignored.contains(al.name.lowercased()) { store(al.artist, al.name, 0); i += 1; continue }
+            if let y = await lookup(artist: clean(al.artist), album: clean(al.name)) {
+                store(al.artist, al.name, y)
+                if y > 0 { found = true; await progress() }     // sortér løbende
+                failures = 0
+                i += 1
+                // Apple tillader ca. 20 opslag i minuttet: rolig takt
+                try? await Task.sleep(nanoseconds: 3_200_000_000)
+            } else {
+                // afvist eller netfejl: vent et minut og prøv samme album igen (giv op efter 3 gange)
+                failures += 1
+                if failures >= 3 { break }
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
         }
         return found
     }

@@ -24,7 +24,9 @@ struct Album: Identifiable, Hashable {
     /// årgang: fra tags, ellers slået op på nettet (gemt), 0 hvis ukendt
     var year: Int {
         let t = tagYear
-        return t > 0 ? t : (AlbumYears.cached(artist, name) ?? 0)
+        if t > 0 { return t }
+        if let f = AlbumYears.yearIn(folder.lastPathComponent) ?? AlbumYears.yearIn(name) { return f }
+        return AlbumYears.cached(artist, name) ?? 0
     }
 
     /// årgang fra filernes tags (den hyppigste blandt numrene), 0 hvis ingen
@@ -80,8 +82,12 @@ final class Library: ObservableObject {
         yearTask?.cancel()
         let all = artists.flatMap(\.albums)
         yearTask = Task { [weak self] in
-            guard await AlbumYears.fill(all), let self, !Task.isCancelled else { return }
-            self.artists = self.artists.map { Artist(name: $0.name, albums: $0.albums.sorted(by: Album.byYear)) }
+            _ = await AlbumYears.fill(all) { [weak self] in
+                await MainActor.run {
+                    guard let self, !Task.isCancelled else { return }
+                    self.artists = self.artists.map { Artist(name: $0.name, albums: $0.albums.sorted(by: Album.byYear)) }
+                }
+            }
         }
     }
     @Published private(set) var folder: URL?

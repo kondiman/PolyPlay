@@ -313,7 +313,7 @@ struct LibraryPane: View {
 
             HStack(spacing: 0) {
                 header("artist", .artists).frame(width: 204, alignment: .leading)
-                header("album", .albums).frame(width: 176, alignment: .leading)
+                header("album", .albums).frame(width: 233, alignment: .leading)
                 header("tracks", .tracks)
                 Spacer()
             }
@@ -322,7 +322,7 @@ struct LibraryPane: View {
             HStack(alignment: .top, spacing: 0) {
                 artistColumn.frame(width: 190)
                 VLine().padding(.trailing, 12)
-                albumColumn.frame(width: 162)
+                albumColumn.frame(width: 219)          // stregen flugter med mellemrummet mellem stop og next
                 VLine().padding(.trailing, 12)
                 trackColumn.frame(maxWidth: .infinity)
             }
@@ -388,7 +388,9 @@ struct LibraryPane: View {
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(browser.albums) { al in
-                        Row(text: al.name, marked: browser.albumID == al.id, bold: browser.albumID == al.id)
+                        let y = al.year
+                        Row(text: al.name, marked: browser.albumID == al.id, bold: browser.albumID == al.id,
+                            trailing: y > 0 ? String(y) : nil)
                             .id(al.id)
                             .onTapGesture(count: 2) { player.playAlbum(al) }
                             .simultaneousGesture(TapGesture().onEnded {
@@ -477,6 +479,7 @@ struct Row: View {
     var text: String
     var marked: Bool
     var bold: Bool
+    var trailing: String? = nil      // fx årstal, til højre som track-længderne
     var body: some View {
         HStack(spacing: 0) {
             Marker(on: marked).frame(width: 16, alignment: .leading)
@@ -485,7 +488,13 @@ struct Row: View {
                 .foregroundColor(bold ? Theme.text : Theme.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            Spacer(minLength: 0)
+            Spacer(minLength: trailing == nil ? 0 : 8)
+            if let t = trailing {
+                Text(t)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundColor(Theme.secondary)
+                    .padding(.trailing, 12)
+            }
         }
         .frame(height: 24)
         .contentShape(Rectangle())

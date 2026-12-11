@@ -313,7 +313,7 @@ struct LibraryPane: View {
 
             HStack(spacing: 0) {
                 header("artist", .artists).frame(width: 204, alignment: .leading)
-                header("album", .albums).frame(width: 233, alignment: .leading)
+                header("album", .albums).frame(width: 204, alignment: .leading)
                 header("tracks", .tracks)
                 Spacer()
             }
@@ -322,7 +322,7 @@ struct LibraryPane: View {
             HStack(alignment: .top, spacing: 0) {
                 artistColumn.frame(width: 190)
                 VLine().padding(.trailing, 12)
-                albumColumn.frame(width: 219)          // stregen flugter med mellemrummet mellem stop og next
+                albumColumn.frame(width: 190)          // stregen står midt for stop-tasten
                 VLine().padding(.trailing, 12)
                 trackColumn.frame(maxWidth: .infinity)
             }
@@ -416,8 +416,6 @@ struct LibraryPane: View {
                         let playing: Bool = player.current == t
                         let active: Bool = playing || browser.trackID == t.id
                         HStack(spacing: 0) {
-                            Marker(on: playing, selected: browser.trackID == t.id)
-                                .frame(width: 16, alignment: .leading)
                             Text(t.number > 0 ? String(format: "%02d", t.number) : "  ")
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundColor(Theme.secondary)
@@ -482,7 +480,6 @@ struct Row: View {
     var trailing: String? = nil      // fx årstal, til højre som track-længderne
     var body: some View {
         HStack(spacing: 0) {
-            Marker(on: marked).frame(width: 16, alignment: .leading)
             Text(text.lowercased())
                 .font(Theme.font(12, bold ? .semibold : .regular))
                 .foregroundColor(bold ? Theme.text : Theme.secondary)

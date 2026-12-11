@@ -12,6 +12,7 @@ struct Recommendation {
     let cover: URL?
     let link: URL?
     let reason: String
+    let style: String          // kunstnere i ens bibliotek, forslaget minder om
     let previews: [(title: String, number: Int, url: URL)]
 }
 
@@ -137,11 +138,8 @@ final class Recommender: ObservableObject {
         // og til sidst kort hvem i ens bibliotek forslaget kommer fra
         var seen = Set<String>(), uniq: [Artist] = []
         for v in via where seen.insert(v.name).inserted { uniq.append(v) }
-        let like = "Sounds like " + uniq.prefix(2).map(\.name).joined(separator: " and ") + "."
-        var reason = like
-        if let w = await Wiki.blurb(artist: a.name, album: full.title, maxChars: 150 - like.count) {
-            reason = w + " " + like
-        }
+        let style = uniq.prefix(3).map(\.name).joined(separator: ", ")
+        let reason = await Wiki.blurb(artist: a.name, album: full.title, maxChars: 600) ?? ""
 
         return Recommendation(
             artist: a.name, album: full.title,
@@ -150,6 +148,7 @@ final class Recommender: ObservableObject {
             cover: full.cover_xl.flatMap(URL.init(string:)),
             link: full.link.flatMap(URL.init(string:)),
             reason: reason,
+            style: style,
             previews: Array(previews.prefix(5)).map { (title: $0.0, number: $0.1, url: $0.2) })
     }
 
@@ -262,15 +261,17 @@ struct RecoPanel: View {
         .padding(.horizontal, 24)
         .padding(.top, 20)
         .padding(.bottom, 14)
-        .frame(width: 470)
+        .frame(width: 530)
         .background(
             RoundedRectangle(cornerRadius: 6)
                 .fill(LinearGradient(colors: [Color(hex: 0xecedec), Color(hex: 0xdbdcda)], startPoint: .top, endPoint: .bottom))
                 .shadow(color: .black.opacity(0.3), radius: 14, y: 6))
     }
 
+    @State private var coverSide: CGFloat = 168
+
     private func content(_ r: Recommendation) -> some View {
-        HStack(alignment: .top, spacing: 20) {
+        HStack(alignment: .center, spacing: 20) {        // teksten står midt for coveret
             Group {
                 if let u = r.cover {
                     AsyncImage(url: u) { img in img.resizable().aspectRatio(contentMode: .fill) }
@@ -279,27 +280,52 @@ struct RecoPanel: View {
                     StreamGradientView(key: r.artist + "|" + r.album)
                 }
             }
-            .frame(width: 128, height: 128)
+            .frame(width: coverSide, height: coverSide)     // flugter med beskrivelsens underkant
             .clipShape(RoundedRectangle(cornerRadius: 2))
 
             VStack(alignment: .leading, spacing: 0) {
                 label("ARTIST")
-                Text(r.artist).font(Theme.font(14, .semibold)).foregroundColor(Theme.text).lineLimit(1)
+                Text(r.artist).font(Theme.font(17, .semibold)).foregroundColor(Theme.text).lineLimit(1)
                     .padding(.top, 2)
                 label("ALBUM").padding(.top, 9)
-                Text(r.album).font(Theme.font(13)).foregroundColor(Theme.text).lineLimit(1)
-                    .padding(.top, 2)
-                label([r.year, r.genre.uppercased()].filter { !$0.isEmpty }.joined(separator: "  ·  "))
-                    .padding(.top, 7)
-                Text(r.reason)
-                    .font(Theme.font(11.5).italic())
-                    .foregroundColor(Theme.text)
-                    .lineLimit(4)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 9)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(r.album).font(Theme.font(16)).foregroundColor(Theme.text).lineLimit(1)
+                    if !r.year.isEmpty {
+                        label(r.year).fixedSize()
+                    }
+                }
+                .padding(.top, 2)
+                if !r.style.isEmpty {
+                    label("STYLE").padding(.top, 9)
+                    Text(r.style).font(Theme.font(12)).foregroundColor(Theme.text).lineLimit(1)
+                        .padding(.top, 2)
+                }
+                if !r.reason.isEmpty {
+                    // fast højde (tre linjer); resten kan rulles med en lille bjælke til højre
+                    ScrollView(.vertical, showsIndicators: true) {
+                        Text(r.reason)
+                            .font(Theme.font(11.5).italic())
+                            .foregroundColor(Color(hex: 0x8a8c89))
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.trailing, 10)
+                    }
+                    .frame(height: 3 * 15.5)
+                    .padding(.top, 16)
+                }
             }
+            .background(GeometryReader { g in
+                Color.clear.preference(key: InfoHeightKey.self, value: g.size.height)
+            })
         }
+        .onPreferenceChange(InfoHeightKey.self) { h in if h > 40 { coverSide = max(168, h) } }
+    }
+
+
+    private struct InfoHeightKey: PreferenceKey {
+        static var defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
     }
 
     private func label(_ s: String) -> some View {

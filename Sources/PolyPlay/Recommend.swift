@@ -133,17 +133,14 @@ final class Recommender: ObservableObject {
         let rank = Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($0.offset + 1, $0.element.rank ?? 0) })
         previews.sort { (rank[$0.1] ?? 0) > (rank[$1.1] ?? 0) }
 
-        // begrundelsen: ud fra ens eget bibliotek
+        // beskrivelsen: et par linjer om albummet (eller kunstneren) fra Wikipedia,
+        // og til sidst kort hvem i ens bibliotek forslaget kommer fra
         var seen = Set<String>(), uniq: [Artist] = []
         for v in via where seen.insert(v.name).inserted { uniq.append(v) }
-        let first = Array(uniq.prefix(2))
-        let n = first.reduce(0) { $0 + $1.albums.count }
-        var reason = "Minder om " + first.map(\.name).joined(separator: " og ")
-            + ", som du har \(n) album\(n == 1 ? "" : "s") af."
-        if uniq.count > 2 {
-            reason += " Populær blandt lyttere af \(uniq[2].name)."
-        } else if let f = full.fans ?? best.fans, f > 0 {
-            reason += " Holdt af \(f.formatted()) lyttere."
+        let like = "Sounds like " + uniq.prefix(2).map(\.name).joined(separator: " and ") + "."
+        var reason = like
+        if let w = await Wiki.blurb(artist: a.name, album: full.title, maxChars: 150 - like.count) {
+            reason = w + " " + like
         }
 
         return Recommendation(
@@ -238,7 +235,7 @@ struct RecoPanel: View {
                 if let r = reco.current, !reco.loading {
                     content(r)
                 } else {
-                    Text(reco.failed ? "Kunne ikke finde et forslag lige nu." : "Leder i dit bibliotek …")
+                    Text(reco.failed ? "Couldn't find a suggestion right now." : "Searching your library …")
                         .font(Theme.font(12).italic())
                         .foregroundColor(Theme.secondary)
                         .frame(maxWidth: .infinity, minHeight: 128, alignment: .center)
@@ -297,7 +294,7 @@ struct RecoPanel: View {
                 Text(r.reason)
                     .font(Theme.font(11.5).italic())
                     .foregroundColor(Theme.text)
-                    .lineLimit(3)
+                    .lineLimit(4)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 9)
@@ -314,7 +311,7 @@ struct RecoPanel: View {
         let p = (r?.previews.isEmpty ?? true) ? nil : r!.previews[min(reco.previewIndex, r!.previews.count - 1)]
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(p.map { String(format: "%02d  ", $0.number) + $0.title } ?? "Ingen prøve")
+                Text(p.map { String(format: "%02d  ", $0.number) + $0.title } ?? "No preview")
                     .font(Theme.font(11)).foregroundColor(Theme.text).lineLimit(1)
                     .contentShape(Rectangle())
                     .onTapGesture { reco.skipPreview() }       // klik på navnet: næste prøve
@@ -331,5 +328,70 @@ struct RecoPanel: View {
             .frame(height: 2)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+
+// MARK: - Wikipedia: kort tekst om albummet eller kunstneren (ingen konto)
+
+enum Wiki {
+    private struct Search: Decodable {
+        let query: Q
+        struct Q: Decodable { let search: [Hit] }
+        struct Hit: Decodable { let title: String }
+    }
+    private struct Summary: Decodable { let extract: String?; let type: String? }
+
+    private static func norm(_ s: String) -> String {
+        s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+    }
+
+    static func blurb(artist: String, album: String, maxChars: Int) async -> String? {
+        // først albummet, så kunstneren
+        if let t = await page(query: "\(album) \(artist) album", mustContain: album),
+           let x = await extract(t) { return trim(x, maxChars) }
+        if let t = await page(query: "\(artist) musician band", mustContain: artist),
+           let x = await extract(t) { return trim(x, maxChars) }
+        return nil
+    }
+
+    private static func page(query: String, mustContain: String) async -> String? {
+        var c = URLComponents(string: "https://en.wikipedia.org/w/api.php")!
+        c.queryItems = [.init(name: "action", value: "query"), .init(name: "list", value: "search"),
+                        .init(name: "srsearch", value: query), .init(name: "srlimit", value: "3"),
+                        .init(name: "format", value: "json")]
+        guard let u = c.url, let (d, _) = try? await URLSession.shared.data(from: u),
+              let r = try? JSONDecoder().decode(Search.self, from: d) else { return nil }
+        let want = norm(mustContain)
+        return r.query.search.first { norm($0.title).contains(want) }?.title
+    }
+
+    private static func extract(_ title: String) async -> String? {
+        let path = title.replacingOccurrences(of: " ", with: "_")
+            .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+        guard let u = URL(string: "https://en.wikipedia.org/api/rest_v1/page/summary/" + path),
+              let (d, _) = try? await URLSession.shared.data(from: u),
+              let s = try? JSONDecoder().decode(Summary.self, from: d),
+              s.type != "disambiguation", let x = s.extract, x.count > 40 else { return nil }
+        return x
+    }
+
+    /// hele sætninger så vidt muligt, ellers klippet ved et ord med …
+    private static func trim(_ text: String, _ max: Int) -> String {
+        let t = text.replacingOccurrences(of: "\n", with: " ")
+        guard t.count > max else { return t }
+        var out = ""
+        t.enumerateSubstrings(in: t.startIndex..., options: .bySentences) { sub, _, _, stop in
+            guard let sub else { return }
+            let next = out + sub
+            if next.count > max { stop = true } else { out = next }
+        }
+        out = out.trimmingCharacters(in: .whitespaces)
+        if out.isEmpty {
+            let cut = t.prefix(max)
+            out = (cut.range(of: " ", options: .backwards).map { String(cut[..<$0.lowerBound]) } ?? String(cut)) + " …"
+        }
+        return out
     }
 }

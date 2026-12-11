@@ -10,6 +10,8 @@ struct ContentView: View {
     @ObservedObject var browser: Browser
     /// classic (grønt display med eq) eller mpc (lcd) – vælges i menuen display
     private let displayStyle = DisplayStyle.mpc.rawValue   // kun mpc
+    @StateObject private var reco = Recommender()
+    @State private var showReco = false
     @ObservedObject private var visuals = VisualsController.shared
 
     /// displayets bredde, og højden når en film vises (filmens format, højst 16:9)
@@ -21,11 +23,34 @@ struct ContentView: View {
 
     var body: some View {
         let base: AnyView = AnyView(framed)
-        let withVisuals: AnyView = AnyView(base.overlay(visualsOverlay))
+        let withVisuals: AnyView = AnyView(base.overlay(recoOverlay).overlay(visualsOverlay))
         let withDock: AnyView = withVisuals
         let withAppear: AnyView = AnyView(withDock.onAppear { appeared() })
         let withArtists: AnyView = AnyView(withAppear.onChange(of: library.artists) { _ in browser.ensureSelection() })
         return withArtists.onChange(of: player.current) { t in currentChanged(t) }
+    }
+
+    @ViewBuilder private var recoOverlay: some View {
+        if showReco {
+            ZStack {
+                Color.black.opacity(0.12)
+                    .contentShape(Rectangle())
+                    .onTapGesture { closeReco() }
+                RecoPanel(reco: reco, onNext: { reco.next(from: library.artists) }, onClose: { closeReco() })
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func openReco() {
+        reco.player = player
+        withAnimation(.easeOut(duration: 0.18)) { showReco = true }
+        reco.next(from: library.artists)
+    }
+
+    private func closeReco() {
+        reco.close()
+        withAnimation(.easeIn(duration: 0.15)) { showReco = false }
     }
 
     @ViewBuilder private var visualsOverlay: some View {
@@ -138,6 +163,8 @@ struct ContentView: View {
             }
             .frame(width: 240, alignment: .leading)
             Vents()
+                .contentShape(Rectangle())
+                .onTapGesture { openReco() }           // skjult finesse: lufthullerne giver et forslag
             Spacer(minLength: 16)
             Group {
                 HStack(spacing: 4) {

@@ -814,7 +814,15 @@ final class Player: NSObject, ObservableObject {
         eqUnit.globalGain = -max(0, gains.max() ?? 0) * 0.5
     }
 
-    private var gain: Float { Float(volume * volume) }
+    private var ducked = false
+    private var gain: Float { Float(volume * volume) * (ducked ? 0.12 : 1) }
+
+    /// dæmp musikken (fx mens en prøve spiller i anbefalingsvinduet)
+    func duck(_ on: Bool) {
+        guard ducked != on else { return }
+        ducked = on
+        if state == .playing { fade(to: gain, over: 0.4) {} } else { applyVolume() }
+    }
 
     private func applyVolume() {
         engine.mainMixerNode.outputVolume = gain
